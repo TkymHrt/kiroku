@@ -84,9 +84,16 @@ export function MarkdownPreview({
       jsxs,
       passNode: true,
       components: {
-        a: ({ node: _node, href, ...props }: ElementProps & { href: string }) => (
-          <a {...props} href={safeUrl(href)} target="_blank" rel="noopener noreferrer" />
-        ),
+        a: ({ node: _node, href, children, ...props }: ElementProps & { href: string }) => {
+          const url = safeUrl(href);
+          return url ? (
+            <a {...props} href={url} target="_blank" rel="noopener noreferrer">
+              {children}
+            </a>
+          ) : (
+            <span>{children}</span>
+          );
+        },
         img: ({ src, alt }: { src: string; alt?: string }) => {
           const href = safeUrl(src);
           return href ? (

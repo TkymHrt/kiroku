@@ -159,6 +159,8 @@ try {
       const values = samples.map((s) => s[key]).sort((a, b) => a - b);
       const n = values.length;
       summary[key] = {
+        fasterPairs: samples.filter((sample, i) => sample[key] < builds[1 - index].samples[i][key])
+          .length,
         median: +((values[Math.floor((n - 1) / 2)] + values[Math.floor(n / 2)]) / 2).toFixed(1),
         p90: +values[Math.ceil(n * 0.9) - 1].toFixed(1),
       };

@@ -294,9 +294,8 @@ test(titles[2], async ({ page, context, diaryDate }) => {
     "href",
     "https://example.com/",
   );
-  expect(await preview.getByText("危険なリンク", { exact: true }).getAttribute("href")).not.toMatch(
-    /^javascript:/i,
-  );
+  await expect(preview.getByText("危険なリンク", { exact: true })).toBeVisible();
+  await expect(preview.getByRole("link", { name: "危険なリンク" })).toHaveCount(0);
   await expect(preview.getByRole("link", { name: "画像: 外部画像" })).toHaveAttribute(
     "href",
     "https://example.invalid/markdown.png",
@@ -315,17 +314,23 @@ test(titles[3], async ({ page, context, request, diaryDate }) => {
   await context.setOffline(true);
   await source(page).fill("online\nオフラインの追記");
   await expect.poll(() => localText(page, diaryDate)).toBe("online\nオフラインの追記");
-  // Keep writes unavailable while reloading the app's assets and authentication online.
-  await context.route(`**/api/diaries/${diaryDate}`, (route) =>
-    route.request().method() === "POST" ? route.abort() : route.continue(),
-  );
+  // Close while still offline. Installing interception on the old tab can wake sync
+  // just before it closes, leaving a valid in-flight lease for the next tab.
   await page.close();
   await context.setOffline(false);
   const reopened = await context.newPage();
+  let blockedWrites = 0;
+  const endpoint = `**/api/diaries/${diaryDate}`;
+  await reopened.route(endpoint, (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    blockedWrites++;
+    return route.abort();
+  });
   await enter(reopened, diaryDate);
   await expect.poll(() => sourceText(reopened)).toBe("online\nオフラインの追記");
+  await expect.poll(() => blockedWrites).toBeGreaterThan(0);
   expect((await getDiary(request, diaryDate)).diary?.body).toBe("online");
-  await context.unroute(`**/api/diaries/${diaryDate}`);
+  await reopened.unroute(endpoint);
   await saved(request, diaryDate, "online\nオフラインの追記");
   await expect(reopened.locator(".diary-heading .save-state")).toHaveText("保存済み");
 });
@@ -524,6 +529,16 @@ test(titles[10], async ({ page, context, request, diaryDate }) => {
   await source(page).fill(body);
   await expect.poll(() => localText(page, diaryDate)).toBe(body);
   await expect.poll(() => sourceText(other)).toBe(body);
+  // A clipboard denial can arrive after another tab has locked this one.
+  await other.evaluate(() => {
+    navigator.clipboard.writeText = () =>
+      new Promise<void>((_, reject) => {
+        window.addEventListener("deny-copy", () => reject(new Error("denied")), { once: true });
+        document.body.dataset.copyPending = "yes";
+      });
+  });
+  await other.getByRole("button", { name: "本文をコピー", exact: true }).first().click();
+  await expect(other.locator("body")).toHaveAttribute("data-copy-pending", "yes");
   // The mobile editor deliberately hides the global navigation while writing.
   await page.getByRole("button", { name: "日記一覧に戻る", exact: true }).click();
   await openUtility(page, "設定");
@@ -534,6 +549,10 @@ test(titles[10], async ({ page, context, request, diaryDate }) => {
     await expect(
       tab.getByRole("heading", { name: "ログインして日記をひらく", exact: true }),
     ).toBeVisible();
+    if (tab === other) {
+      await tab.evaluate(() => window.dispatchEvent(new Event("deny-copy")));
+      await expect(tab.locator(".copy-fallback")).toHaveCount(0);
+    }
     await expect(
       tab.getByText("未同期の本文があります。ブラウザのデータを消さないでください。", {
         exact: true,

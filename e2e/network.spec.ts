@@ -322,6 +322,25 @@ test("the 24-hour warning follows the unsynced diary across date changes", async
   await expect.poll(() => localBodies(page)).toContain("端末に残す記録");
 });
 
+test("returning to a suspended diary checks the wall clock before its timer fires", async ({
+  page,
+  network,
+}) => {
+  await page.clock.install();
+  network.stallMutations = true;
+  await page.goto("/");
+  await chooseDate(page, date);
+  await diaryEditor(page).fill("休止前の記録");
+  await expect.poll(() => network.pending.length).toBeGreaterThan(0);
+  const warning = page.getByText(/24時間以上サーバーに保存されていません/);
+  await expect(warning).toHaveCount(0);
+  await page.clock.setSystemTime(
+    new Date((await page.evaluate(() => Date.now())) + 25 * 3_600_000),
+  );
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(warning).toBeVisible();
+});
+
 test("new note stays editable and locally saved during a stalled lookup", async ({
   page,
   network,
@@ -404,9 +423,31 @@ test("superseded note search cannot replace the latest results", async ({ page, 
     .getByRole("button", { name: "メモ", exact: true })
     .click();
   const search = page.getByRole("searchbox", { name: "メモを検索" });
+  await page.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = (url, init) => {
+      if (
+        url === "/api/notes/query" &&
+        typeof init?.body === "string" &&
+        JSON.parse(init.body).query === "old"
+      ) {
+        init?.signal?.addEventListener("abort", () => {
+          document.body.dataset.searchAborted = "yes";
+        });
+      }
+      return send(url, init);
+    };
+  });
   await search.fill("old");
   await expect.poll(() => network.oldQuery !== null).toBe(true);
-  await search.fill("new");
+  // Observe cancellation in the input event itself, before any deferred effect can run.
+  expect(
+    await search.evaluate((input: HTMLInputElement) => {
+      input.value = "new";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      return document.body.dataset.searchAborted;
+    }),
+  ).toBe("yes");
   await expect(page.getByRole("button", { name: "new resultをひらく", exact: true })).toBeVisible();
   await network
     .oldQuery!.fulfill({ json: { items: [noteSummary("old result")], nextCursor: null, epoch } })

@@ -212,9 +212,15 @@ export function NotesWorkspace({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- Reconnect only acts on the currently selected document and reads its latest durable state.
   }, [selected, opening, engine]);
 
-  async function load(append = false) {
-    const sequence = ++listSequenceRef.current;
+  const cancelList = useCallback(() => {
+    ++listSequenceRef.current;
     listRequestRef.current?.abort();
+    listRequestRef.current = null;
+  }, []);
+
+  async function load(append = false) {
+    cancelList();
+    const sequence = listSequenceRef.current;
     const controller = new AbortController();
     listRequestRef.current = controller;
     setLoading(true);
@@ -258,6 +264,7 @@ export function NotesWorkspace({
   }
   function filterNotes(nextScope: NoteScope, nextQuery: string) {
     if (nextScope === scope && nextQuery === query) return;
+    cancelList();
     setScope(nextScope);
     setQuery(nextQuery);
     setRemote([]);
@@ -265,7 +272,7 @@ export function NotesWorkspace({
     setLoading(true);
     setListError(false);
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const timer = setTimeout(
       () => {
         void load();
@@ -274,13 +281,10 @@ export function NotesWorkspace({
     );
     return () => {
       clearTimeout(timer);
-      // oxlint-disable-next-line react-hooks/exhaustive-deps -- This counter cancels in-flight requests, rather than tracking a DOM node.
-      ++listSequenceRef.current;
-      listRequestRef.current?.abort();
-      listRequestRef.current = null;
+      cancelList();
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- Query and scope define a list request; continuations are explicit.
-  }, [scope, query]);
+  }, [scope, query, cancelList]);
 
   async function work(action: () => Promise<void>) {
     setBusy(true);
@@ -299,9 +303,7 @@ export function NotesWorkspace({
     const sequence = ++openSequenceRef.current;
     await engine.flushLocal();
     if (sequence !== openSequenceRef.current) return;
-    ++listSequenceRef.current;
-    listRequestRef.current?.abort();
-    listRequestRef.current = null;
+    cancelList();
     setLoading(false);
     setSelected(id);
     setFresh(fresh);

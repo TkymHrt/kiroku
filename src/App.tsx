@@ -607,11 +607,13 @@ export default function App() {
   }
 
   async function copyText(text: string, title: string, success: string) {
+    // A pending clipboard prompt can outlive this session, including a logout in another tab.
+    const sequence = authSequenceRef.current;
     try {
       await navigator.clipboard.writeText(text);
-      setToast(success);
+      if (sequence === authSequenceRef.current) setToast(success);
     } catch {
-      setManualCopy({ text, title });
+      if (sequence === authSequenceRef.current) setManualCopy({ text, title });
     }
   }
 
