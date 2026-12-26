@@ -210,6 +210,43 @@ describe("durable draft repository", () => {
 });
 
 describe("sync without losing local changes", () => {
+  it("does not take a lease after pagehide and resumes the durable edit on pageshow", async () => {
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    vi.stubGlobal("document", new EventTarget());
+    const repo = repository();
+    const server = new FakeServer();
+    const app = new DiarySyncEngine({
+      repository: repo,
+      fetcher: server.fetch,
+      debounceMs: 1_000_000,
+      channelName: crypto.randomUUID(),
+    });
+    try {
+      await app.start();
+      await app.open(date);
+      await app.edit(date, "durable");
+      const read = repo.get.bind(repo);
+      vi.spyOn(repo, "get").mockImplementationOnce(async (day) => {
+        const record = await read(day);
+        events.dispatchEvent(new Event("pagehide"));
+        return record;
+      });
+      await app.retry(date);
+      events.dispatchEvent(new Event("online"));
+      await app.retry(date);
+      expect(server.requests).toHaveLength(0);
+      expect((await repo.get(date))?.lease).toBeUndefined();
+      events.dispatchEvent(new Event("pageshow"));
+      await vi.waitFor(() => expect(app.getStatus(date)).toBe("saved"));
+      expect(server.requests).toHaveLength(1);
+      expect(server.diaries.get(date)?.body).toBe("durable");
+    } finally {
+      app.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not create on open or after clearing a new draft, but retains an existing empty diary", async () => {
     const repo = repository();
     const server = new FakeServer();

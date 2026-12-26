@@ -6,7 +6,7 @@ MCPの公開・ChatGPT・負荷・復元の追加結果は [MCP検証](mcp-verif
 
 ## Preact版のローカル比較
 
-React 19.3.1版（`2c95fee`）とPreact 11.3.0版を同じPCでビルドし、[比較スクリプト](../scripts/compare-ui.mjs)で測定した。[再現手順](development.md#画面の性能比較)を参照。Preact版は画面・アイコン・Markdown描画をまとめて移植し、認証開始やCodeMirrorの初期化をレイアウト確定時に行う。数値にはこれらの変更も含まれる。
+React 19.3.1版（`2c95fee`）とレビュー修正前のPreact 11.3.0版（`09a4c03`）を同じPCでビルドし、[比較スクリプト](../scripts/compare-ui.mjs)で測定した。[再現手順](development.md#画面の性能比較)を参照。Preact版は画面・アイコン・Markdown描画をまとめて移植し、認証開始やCodeMirrorの初期化をレイアウト確定時に行う。数値にはこれらの変更も含まれる。
 
 ### 初回読み込み
 

@@ -132,6 +132,7 @@ export class DiarySyncEngine {
   private channel: BroadcastChannel | null = null;
   private started = false;
   private stopped = false;
+  private suspended = false;
 
   constructor(options: SyncOptions = {}) {
     this.queue = options.queue ?? new SyncQueue();
@@ -149,6 +150,11 @@ export class DiarySyncEngine {
     if (this.started) return;
     this.started = true;
     this.stopped = false;
+    this.suspended = false;
+    if (this.browserEvents && typeof window !== "undefined") {
+      window.addEventListener("pagehide", this.onPageHide);
+      window.addEventListener("pageshow", this.onPageShow);
+    }
     let records: Draft[] = [];
     try {
       records = await this.repository.list();
@@ -186,6 +192,8 @@ export class DiarySyncEngine {
     this.channel = null;
     if (this.browserEvents && typeof window !== "undefined") {
       window.removeEventListener("online", this.onWake);
+      window.removeEventListener("pagehide", this.onPageHide);
+      window.removeEventListener("pageshow", this.onPageShow);
       window.removeEventListener("focus", this.onWake);
       document.removeEventListener("visibilitychange", this.onVisibility);
       window.removeEventListener("beforeunload", this.onBeforeUnload);
@@ -575,6 +583,16 @@ export class DiarySyncEngine {
     this.schedule(date, 0);
   }
 
+  // Connectivity can return during teardown. A closing page must not claim
+  // another write lease that the next page would have to wait out.
+  private onPageHide = (): void => {
+    this.suspended = true;
+  };
+  private onPageShow = (): void => {
+    if (!this.suspended) return;
+    this.suspended = false;
+    this.onWake();
+  };
   private onWake = (): void => {
     // Authentication and conflicts need an explicit retry/decision, but transient failures wake automatically.
     for (const record of this.records.values()) {
@@ -628,7 +646,12 @@ export class DiarySyncEngine {
 
   private async runSync(date: string): Promise<void> {
     await this.flushLocal(date);
-    if (this.stopped || (typeof navigator !== "undefined" && navigator.onLine === false)) return;
+    if (
+      this.stopped ||
+      this.suspended ||
+      (typeof navigator !== "undefined" && navigator.onLine === false)
+    )
+      return;
     let record = await this.repository.get(date);
     if (!record || (!record.dirty && !record.pending)) return;
     if (record.problem && record.problem.kind !== "network") return;
@@ -681,6 +704,8 @@ export class DiarySyncEngine {
     }
     const claimed = await this.change(date, (current) => {
       if (
+        this.stopped ||
+        this.suspended ||
         !current ||
         (current.lease && current.lease.owner !== this.owner && current.lease.until > this.now())
       )
