@@ -1,4 +1,4 @@
-import { Children, isValidElement, useId } from "react";
+import { Children, isValidElement, memo, useId } from "react";
 import Markdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -42,7 +42,7 @@ function taskPositions() {
   };
 }
 
-export function MarkdownPreview({
+export const MarkdownPreview = memo(function MarkdownPreview({
   body,
   onChange,
   readOnly = false,
@@ -118,4 +118,4 @@ export function MarkdownPreview({
       </Markdown>
     </article>
   );
-}
+});

@@ -78,6 +78,17 @@ export async function getDiaryState(
   };
 }
 
+/** Read the page and its database generation in a single D1 snapshot. */
+export async function listWithEpoch<T>(db: Connection, query: D1PreparedStatement) {
+  const [page, meta] = await db.batch<T | { value: string }>([
+    query,
+    db.prepare("SELECT value FROM app_meta WHERE key = 'database_epoch'"),
+  ]);
+  const epoch = (meta.results[0] as { value: string } | undefined)?.value;
+  if (!epoch) throw new ApiError(503, "DATABASE_NOT_READY", "データベースの準備ができていません。");
+  return { rows: page.results as T[], epoch };
+}
+
 export async function listDiaries(
   db: Connection,
   options: { trash?: boolean; before?: string; limit?: number } = {},
@@ -87,13 +98,13 @@ export async function listDiaries(
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw new ApiError(400, "INVALID_LIMIT", "取得件数は 1〜100 件です。");
   const state = options.trash ? "IS NOT NULL" : "IS NULL";
-  const rows = await db
+  const query = db
     .prepare(`SELECT ${summaryColumns} FROM diaries
     WHERE deleted_at ${state} ${options.before ? "AND diary_date < ?" : ""}
     ORDER BY diary_date DESC LIMIT ?`)
-    .bind(...(options.before ? [options.before, limit + 1] : [limit + 1]))
-    .all<Row>();
-  const items: DiarySummary[] = rows.results.slice(0, limit).map((row) => ({
+    .bind(...(options.before ? [options.before, limit + 1] : [limit + 1]));
+  const { rows, epoch } = await listWithEpoch<Row>(db, query);
+  const items: DiarySummary[] = rows.slice(0, limit).map((row) => ({
     id: row.id,
     date: row.diary_date,
     version: row.version,
@@ -103,8 +114,8 @@ export async function listDiaries(
   }));
   return {
     items,
-    nextCursor: rows.results.length > limit ? items.at(-1)!.date : null,
-    epoch: await getEpoch(db),
+    nextCursor: rows.length > limit ? items.at(-1)!.date : null,
+    epoch,
   };
 }
 

@@ -53,13 +53,15 @@ export interface ApiProblem {
 export const MAX_BODY_BYTES = 1_000_000;
 export const bodyBytes = (body: string): number => new TextEncoder().encode(body).byteLength;
 
+let tokyoDateFormat: Intl.DateTimeFormat | undefined;
 export function tokyoToday(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
+  tokyoDateFormat ??= new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Tokyo",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).formatToParts(now);
+  });
+  const parts = tokyoDateFormat.formatToParts(now);
   return ["year", "month", "day"]
     .map((type) => parts.find((p) => p.type === type)!.value)
     .join("-");

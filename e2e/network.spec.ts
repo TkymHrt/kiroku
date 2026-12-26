@@ -251,6 +251,40 @@ test("cached diary stays editable and navigation finishes while refresh stalls",
   await expect(diaryEditor(page)).toHaveText("通信待ちの間にも追記できます", { timeout: 2500 });
 });
 
+test("nearest diary navigation includes an unsynced local day and preserves preview edits", async ({
+  page,
+  network,
+}) => {
+  for (const day of ["2081-11-01", "2081-11-05", "2081-11-09"]) {
+    network.diaries.set(day, {
+      id: `mock-${day}`,
+      date: day,
+      body: `記録 ${day}`,
+      version: 1,
+      deletedAt: null,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+  }
+  await page.goto("/");
+  await expect(page.locator(".diary-row")).toHaveCount(3);
+  network.stallMutations = true;
+  await chooseDate(page, "2081-11-03");
+  await diaryEditor(page).fill("- [ ] 同じ用事\n- [ ] 同じ用事");
+  await page.getByRole("tab", { name: "プレビュー", exact: true }).click();
+  await page.getByRole("checkbox").nth(1).check();
+  const edited = "- [ ] 同じ用事\n- [x] 同じ用事";
+  await expect.poll(() => localBodies(page)).toContain(edited);
+  await page.getByRole("button", { name: "次の日記", exact: true }).click();
+  await expect(diaryEditor(page)).toHaveText("記録 2081-11-05");
+  await page.getByRole("button", { name: "前の日記", exact: true }).click();
+  await expect(diaryEditor(page)).toContainText("[x] 同じ用事");
+  await page.getByRole("button", { name: "前の日記", exact: true }).click();
+  await expect(diaryEditor(page)).toHaveText("記録 2081-11-01");
+  await expect(page.getByRole("button", { name: "前の日記", exact: true })).toBeDisabled();
+  await expect.poll(() => localBodies(page)).toContain(edited);
+});
+
 test("new diary can be written locally before its remote lookup finishes", async ({
   page,
   network,

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Annotation, EditorState, type Extension } from "@codemirror/state";
 import {
   EditorView,
@@ -57,7 +57,7 @@ const highlighting = HighlightStyle.define([
   { tag: tags.quote, color: "#637064" },
 ]);
 
-export function MarkdownEditor({
+export const MarkdownEditor = memo(function MarkdownEditor({
   value,
   onChange,
   hidden,
@@ -214,4 +214,4 @@ export function MarkdownEditor({
       )}
     </div>
   );
-}
+});

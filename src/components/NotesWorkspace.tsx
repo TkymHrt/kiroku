@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -116,13 +117,14 @@ function saveMarkdown(content: NoteContent, id: string) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+const noteDateFormat = new Intl.DateTimeFormat("ja-JP", {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  timeZone: "Asia/Tokyo",
+});
 function noteDate(value: string) {
-  return new Intl.DateTimeFormat("ja-JP", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone: "Asia/Tokyo",
-  }).format(new Date(value));
+  return noteDateFormat.format(new Date(value));
 }
 
 export function NotesWorkspace({
@@ -342,6 +344,7 @@ export function NotesWorkspace({
 
   const items = useMemo(() => {
     if (selected) return [];
+    const search = query.toLocaleLowerCase();
     const entries = new Map(remote.map((note) => [note.id, note]));
     for (const draft of engine.getDrafts()) {
       if (draft.tombstone && !draft.dirty) {
@@ -365,9 +368,7 @@ export function NotesWorkspace({
         scope === "trash"
           ? !!note.deletedAt
           : !note.deletedAt && note.archived === (scope === "archived");
-      const matches = `${note.title}\n${note.body}`
-        .toLocaleLowerCase()
-        .includes(query.toLocaleLowerCase());
+      const matches = !search || `${note.title}\n${note.body}`.toLocaleLowerCase().includes(search);
       if (belongs && matches && (note.title || note.body || draft.diary))
         entries.set(note.id, summarizeNote(note));
       else entries.delete(note.id);
@@ -393,19 +394,24 @@ export function NotesWorkspace({
     problem.kind !== "storage" &&
     problem.kind !== "network";
   const server = problem?.server ? decodeNote(problem.server.body) : null;
-  const unsynced = engine.getDrafts().filter((item) => item.dirty || item.pending).length;
-  function edit(next: NoteContent) {
-    if (!selected) return;
-    setContent(next);
-    latestContent.current = next;
-    void engine
-      .edit(selected, encodeNote(next))
-      .catch(() =>
-        setMessage(
-          "端末に保存できていません。画面を閉じずにコピーまたはMarkdown保存で退避してください。",
-        ),
-      );
-  }
+  const unsynced = engine.getUnsyncedCount();
+  const edit = useCallback(
+    (next: NoteContent) => {
+      if (!selected) return;
+      setContent(next);
+      latestContent.current = next;
+      void engine
+        .edit(selected, encodeNote(next))
+        .catch(() =>
+          setMessage(
+            "端末に保存できていません。画面を閉じずにコピーまたはMarkdown保存で退避してください。",
+          ),
+        );
+    },
+    [engine, selected],
+  );
+  const editBody = useCallback((body: string) => edit({ ...latestContent.current, body }), [edit]);
+
   async function back() {
     const sequence = ++openSequence.current;
     await engine.flushLocal();
@@ -893,7 +899,7 @@ export function NotesWorkspace({
               value={content.body}
               hidden={mode !== "edit"}
               readOnly={deleted || opening || unavailable}
-              onChange={(body) => edit({ ...latestContent.current, body })}
+              onChange={editBody}
             />
             {mode === "preview" && (
               <MarkdownPreview
@@ -901,7 +907,7 @@ export function NotesWorkspace({
                 label="メモのプレビュー"
                 body={content.body}
                 readOnly={deleted || opening || unavailable}
-                onChange={(body) => edit({ ...latestContent.current, body })}
+                onChange={editBody}
               />
             )}
           </div>

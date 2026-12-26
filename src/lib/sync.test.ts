@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { IDBFactory } from "fake-indexeddb";
 import { DraftRepository, DraftRevisionConflict, emptyDraft } from "./drafts";
-import { DiarySyncEngine, retryAfterMilliseconds } from "./sync";
+import { DiarySyncEngine, SyncQueue, retryAfterMilliseconds } from "./sync";
+import { createNoteSyncEngine } from "./note-sync";
+import { encodeNote, emptyNote, type NoteMutation } from "./notes";
 import type { Diary, MutationRequest, MutationResponse } from "./types";
 
 const date = "2026-10-18";
@@ -256,6 +258,77 @@ describe("sync without losing local changes", () => {
     expect(next.getStatus(date)).toBe("saved");
   });
 
+  it("shares two upload slots with notes without leasing or freezing a queued edit early", async () => {
+    const queue = new SyncQueue();
+    const run = vi.spyOn(queue, "run");
+    const server = new FakeServer();
+    const noteRepo = repository();
+    const options = { queue, browserEvents: false, debounceMs: 1_000_000 };
+    const app = new DiarySyncEngine({
+      ...options,
+      repository: repository(),
+      fetcher: server.fetch,
+    });
+    const id = crypto.randomUUID();
+    const posted: NoteMutation[] = [];
+    const notes = createNoteSyncEngine({
+      ...options,
+      repository: noteRepo,
+      fetcher: async (_, init) => {
+        const state = { epoch: server.epoch, absenceToken: null };
+        if (init?.method !== "POST") return json({ ...state, note: null });
+        const mutation = JSON.parse(init.body as string) as NoteMutation;
+        posted.push(mutation);
+        return json({
+          ...state,
+          note: {
+            ...mutation.content,
+            id,
+            version: 1,
+            deletedAt: null,
+            createdAt: "2026-10-18T00:00:00Z",
+            updatedAt: "2026-10-18T00:00:00Z",
+          },
+          mutationId: mutation.mutationId,
+          appliedNoteId: id,
+          appliedVersion: 1,
+          replayed: false,
+        });
+      },
+    });
+    engines.push(app, notes);
+    await Promise.all([app.start(), notes.start()]);
+    await Promise.all([app.open(date), app.open(otherDate), notes.open(id)]);
+    const content = (body: string) => encodeNote({ ...emptyNote(), body });
+    await Promise.all([
+      app.edit(date, "a"),
+      app.edit(otherDate, "b"),
+      notes.edit(id, content("first")),
+    ]);
+    const releases: (() => void)[] = [];
+    server.beforePost = () => new Promise<void>((resolve) => releases.push(resolve));
+    const syncing = app.retry();
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    const waiting = notes.retry(id);
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3));
+    expect(app.getUnsyncedCount()).toBe(2);
+    expect(notes.getUnsyncedCount()).toBe(1);
+    await notes.edit(id, content("latest"));
+    const queued = await noteRepo.get(id);
+    expect(queued?.body).toBe(content("latest"));
+    expect(queued?.pending).toBeNull();
+    expect(queued?.lease).toBeUndefined();
+    expect(posted).toHaveLength(0);
+    releases[0]();
+    await waiting;
+    expect(posted).toHaveLength(1);
+    expect(posted[0].content?.body).toBe("latest");
+    expect(notes.getUnsyncedCount()).toBe(0);
+    releases[1]();
+    await syncing;
+    expect(app.getUnsyncedCount()).toBe(0);
+  });
+
   it("applies independently completed dates to the correct draft", async () => {
     const repo = repository();
     const server = new FakeServer();
@@ -279,6 +352,29 @@ describe("sync without losing local changes", () => {
     release();
     await syncing;
     expect(app.getDraft(date)?.diary?.body).toBe("today");
+  });
+
+  it("restores the unsynced count once and skips clean cached entries on bulk retry", async () => {
+    const repo = repository();
+    const server = new FakeServer();
+    await repo.change(date, () => ({ ...emptyDraft(date), epoch: server.epoch }));
+    await repo.change(otherDate, () => ({
+      ...emptyDraft(otherDate),
+      body: "offline",
+      dirty: true,
+      epoch: server.epoch,
+    }));
+    const app = engine(repo, server);
+    const changes = vi.spyOn(repo, "change");
+    const notify = vi.fn();
+    app.subscribe(notify);
+    await app.start();
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(app.getUnsyncedCount()).toBe(1);
+    await app.retry();
+    expect(changes.mock.calls.every(([target]) => target === otherDate)).toBe(true);
+    expect(server.diaries.get(otherDate)?.body).toBe("offline");
+    expect(app.getUnsyncedCount()).toBe(0);
   });
 
   it("does not mark a newer local edit saved when an earlier request completes", async () => {

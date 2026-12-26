@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import {
   Check,
@@ -35,7 +43,7 @@ import {
   type ErrorOperation,
   type UiError,
 } from "./lib/ui-errors";
-import { DiarySyncEngine, type SaveStatus } from "./lib/sync";
+import { DiarySyncEngine, SyncQueue, type SaveStatus } from "./lib/sync";
 import { createNoteSyncEngine } from "./lib/note-sync";
 import { NotesWorkspace } from "./components/NotesWorkspace";
 import { useUnsyncedWarning } from "./lib/use-unsynced-warning";
@@ -67,19 +75,12 @@ const stateLabels: Record<SaveStatus, string> = {
 };
 const dateObject = (date: string) => new Date(`${date}T12:00:00+09:00`);
 const weekdayTone = (date: string) => `weekday-tone weekday-tone-${dateObject(date).getUTCDay()}`;
-const prettyDate = (
-  date: string,
-  options: Intl.DateTimeFormatOptions = {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "short",
-  },
-) =>
-  new Intl.DateTimeFormat("ja-JP", {
-    ...options,
-    timeZone: "Asia/Tokyo",
-  }).format(dateObject(date));
+const dateFormat = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("ja-JP", { ...options, timeZone: "Asia/Tokyo" });
+const fullDate = dateFormat({ year: "numeric", month: "long", day: "numeric", weekday: "short" });
+const monthHeading = dateFormat({ year: "numeric", month: "long" });
+const weekday = dateFormat({ weekday: "long" });
+const shortWeekday = dateFormat({ weekday: "short" });
 
 function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -163,16 +164,20 @@ function Modal({
 }
 
 export default function App() {
-  const [engine] = useState(() => new DiarySyncEngine());
-  const [notesEngine] = useState(() => createNoteSyncEngine());
+  const [{ engine, notesEngine }] = useState(() => {
+    const queue = new SyncQueue();
+    return { engine: new DiarySyncEngine({ queue }), notesEngine: createNoteSyncEngine({ queue }) };
+  });
+  const [unsyncedNotes, setUnsyncedNotes] = useState(0);
   const [noteEditing, setNoteEditing] = useState(false);
   const createNote = useRef<(() => void) | null>(null);
   const [, setTick] = useState(0);
   const [session, setSession] = useState<"loading" | "ready" | "locked" | "error">("loading");
   const [email, setEmail] = useState("");
   const [page, setPage] = useState<Page>("list");
-  const [date, setDate] = useState(tokyoToday());
-  const [dateInput, setDateInput] = useState(tokyoToday());
+  const today = tokyoToday();
+  const [date, setDate] = useState(today);
+  const [dateInput, setDateInput] = useState(today);
   const [body, setBody] = useState("");
   const [mode, setMode] = useState<"edit" | "preview">("edit");
   const [items, setItems] = useState<DiarySummary[]>([]);
@@ -243,10 +248,10 @@ export default function App() {
     });
   }
 
-  const protect = (error: unknown) => {
+  const protect = useCallback((error: unknown) => {
     localFailure.current = true;
     setLocalError(describeError(error, "storage"));
-  };
+  }, []);
   const displayError = (
     error: unknown,
     operation: ErrorOperation = "operation",
@@ -374,8 +379,7 @@ export default function App() {
       if (!current.authenticated) throw new AppRequestError(401, "AUTH_REQUIRED");
       if (sequence !== authSequence.current) return;
       setEmail(current.email);
-      await engine.start();
-      await notesEngine.start();
+      await Promise.all([engine.start(), notesEngine.start()]);
       if (sequence !== authSequence.current) {
         engine.stop();
         notesEngine.stop();
@@ -400,7 +404,9 @@ export default function App() {
       const draft = engine.getDraft(target);
       if (draft) setBody(draft.body);
     });
-    const unsubscribeNotes = notesEngine.subscribe(() => setTick((value) => value + 1));
+    const unsubscribeNotes = notesEngine.subscribe(() =>
+      setUnsyncedNotes(notesEngine.getUnsyncedCount()),
+    );
     void authenticate();
     if (typeof BroadcastChannel !== "undefined") {
       const channel = new BroadcastChannel("kiroku-session");
@@ -544,26 +550,26 @@ export default function App() {
     }
   }
 
-  function edit(next: string) {
-    setBody(next);
-    void engine.edit(date, next).catch(protect);
-  }
+  const edit = useCallback(
+    (next: string) => {
+      setBody(next);
+      void engine.edit(date, next).catch(protect);
+    },
+    [date, engine, protect],
+  );
 
-  const drafts = engine.getDrafts();
   const current = engine.getDraft(date);
   const status = localError ? "error" : engine.getStatus(date);
   const deleted = !!current?.diary?.deletedAt;
-  const unsynced = drafts.filter((draft) => draft.dirty || draft.pending);
-  const unsyncedCount =
-    unsynced.length +
-    notesEngine.getDrafts().filter((draft) => draft.dirty || draft.pending).length;
-  const byteCount = bodyBytes(body);
+  const unsynced = engine.getUnsyncedCount();
+  const unsyncedCount = unsynced + unsyncedNotes;
+  const byteCount = useMemo(() => bodyBytes(body), [body]);
   const conflict = current?.problem && ["conflict", "recovery"].includes(current.problem.kind);
   const ageWarning = useUnsyncedWarning(current?.unsyncedSince);
 
-  function mergedList(trash: boolean): DiarySummary[] {
+  function mergedDiaries(trash: boolean) {
     const result = new Map((trash ? trashItems : items).map((item) => [item.date, item]));
-    for (const draft of drafts) {
+    for (const draft of engine.getDrafts()) {
       if (draft.tombstone) {
         result.delete(draft.date);
         continue;
@@ -590,20 +596,20 @@ export default function App() {
         });
       }
     }
-    return [...result.values()].sort((a, b) => b.date.localeCompare(a.date));
+    return result;
   }
 
-  const localDates = mergedList(false).map((item) => item.date);
-  const previous = [
-    ...localDates.filter((day) => day < date),
-    ...(neighbors.previous ? [neighbors.previous] : []),
-  ]
-    .sort()
-    .at(-1);
-  const next = [
-    ...localDates.filter((day) => day > date),
-    ...(neighbors.next ? [neighbors.next] : []),
-  ].sort()[0];
+  const list =
+    page === "list" || page === "trash"
+      ? [...mergedDiaries(page === "trash").values()].sort((a, b) => b.date.localeCompare(a.date))
+      : [];
+  let { previous, next } = neighbors;
+  if (page === "diary") {
+    for (const day of mergedDiaries(false).keys()) {
+      if (day < date && (!previous || day > previous)) previous = day;
+      if (day > date && (!next || day < next)) next = day;
+    }
+  }
 
   async function copyText(text: string, title: string, success: string) {
     try {
@@ -780,7 +786,6 @@ export default function App() {
     });
   }
 
-  const list = mergedList(page === "trash");
   const readFailure = current?.problem?.kind === "network" && !current.dirty && !current.pending;
   const draftIssue = readFailure
     ? {
@@ -902,7 +907,7 @@ export default function App() {
                 </div>
               </>
             )}
-            {(unsynced.length > 0 || localError) && (
+            {(unsynced > 0 || localError) && (
               <p className="warning-text">
                 未同期の本文があります。ブラウザのデータを消さないでください。
               </p>
@@ -1077,10 +1082,10 @@ export default function App() {
                   </p>
                 </details>
               )}
-              {unsynced.length > 0 && page === "list" && (
+              {unsynced > 0 && page === "list" && (
                 <div className="sync-notice">
                   <CloudOff size={17} />
-                  <span>{unsynced.length}件の変更を端末に保持しています。</span>
+                  <span>{unsynced}件の変更を端末に保持しています。</span>
                   <button
                     className="text-button"
                     disabled={busy}
@@ -1092,23 +1097,17 @@ export default function App() {
               )}
               <div className="diary-list" aria-busy={loading}>
                 {list.map((item, index) => {
+                  const day = dateObject(item.date);
                   const month = item.date.slice(0, 7);
                   const heading = month !== list[index - 1]?.date.slice(0, 7);
                   const draft = engine.getDraft(item.date);
                   return (
                     <div key={item.date}>
-                      {heading && (
-                        <h2 className="month-heading">
-                          {prettyDate(item.date, {
-                            year: "numeric",
-                            month: "long",
-                          })}
-                        </h2>
-                      )}
+                      {heading && <h2 className="month-heading">{monthHeading.format(day)}</h2>}
                       <button
                         className="diary-row"
                         onClick={() => void openDiary(item.date)}
-                        aria-label={`${prettyDate(item.date)}の日記をひらく`}
+                        aria-label={`${fullDate.format(day)}の日記をひらく`}
                       >
                         <span className="day-number" aria-hidden="true">
                           {item.date.slice(8)}
@@ -1116,9 +1115,9 @@ export default function App() {
                         <span className="row-date">
                           <span>
                             <span className={`weekday ${weekdayTone(item.date)}`}>
-                              {prettyDate(item.date, { weekday: "long" })}
+                              {weekday.format(day)}
                             </span>
-                            {item.date === tokyoToday() && <span className="today-tag">今日</span>}
+                            {item.date === today && <span className="today-tag">今日</span>}
                           </span>
                           <SaveState
                             label={
@@ -1189,9 +1188,9 @@ export default function App() {
                   </h1>
                   <span className="diary-weekday">
                     <span className={weekdayTone(date)}>
-                      {prettyDate(date, { weekday: "short" })}
+                      {shortWeekday.format(dateObject(date))}
                     </span>
-                    {date === tokyoToday() ? " · 今日" : ""}
+                    {date === today ? " · 今日" : ""}
                   </span>
                 </div>
                 <button
@@ -1581,7 +1580,7 @@ export default function App() {
                   <dd>このブラウザのIndexedDB</dd>
                   <dt>未同期の日記</dt>
                   <dd>
-                    {unsynced.length}件
+                    {unsynced}件
                     <button
                       className="text-button inline-button"
                       disabled={busy}

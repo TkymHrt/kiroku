@@ -83,18 +83,21 @@ export function noteTitle(content: Pick<NoteContent, "title" | "body">): string 
 export function summarizeNote(note: Note): NoteSummary {
   let taskCount = 0;
   let completedCount = 0;
-  parser.parse(note.body).iterate({
-    enter(node) {
-      if (node.name !== "ListItem") return;
-      const match = note.body
-        .slice(node.from, node.from + 100)
-        .match(/^(?:[-+*]|\d+[.)])\s+\[([ xX])\](?:\s|$)/);
-      if (match) {
-        taskCount++;
-        if (match[1] !== " ") completedCount++;
-      }
-    },
-  });
+  // A marker is necessary, not sufficient: Markdown still decides whether it is a list item.
+  if (/\[[ xX]\]/.test(note.body)) {
+    parser.parse(note.body).iterate({
+      enter(node) {
+        if (node.name !== "ListItem") return;
+        const match = note.body
+          .slice(node.from, node.from + 100)
+          .match(/^(?:[-+*]|\d+[.)])\s+\[([ xX])\](?:\s|$)/);
+        if (match) {
+          taskCount++;
+          if (match[1] !== " ") completedCount++;
+        }
+      },
+    });
+  }
   const { body, ...metadata } = note;
   return {
     ...metadata,

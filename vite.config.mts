@@ -7,6 +7,29 @@ export default defineConfig(({ mode }) => ({
   // Node tests use Vitest's server; Void owns the development/build environments.
   plugins: mode === "test" ? [] : [react(), voidPlugin(), staticCache()],
   server: { host: "127.0.0.1" },
+  // Keep editing and preview available offline after startup, but reuse unchanged code on updates.
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              includeDependenciesRecursively: false,
+              groups: [
+                { name: "editor", test: /node_modules[\\/]@codemirror[\\/]/, priority: 2 },
+                {
+                  name: "react",
+                  test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                  priority: 2,
+                },
+                { name: "vendor", test: /node_modules[\\/]/, priority: 1 },
+              ],
+            },
+          },
+        },
+      },
+    },
+  },
   test: {
     include: ["src/**/*.test.ts", "server/**/*.test.ts"],
     environment: "node",

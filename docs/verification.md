@@ -12,6 +12,18 @@ MCPの公開・ChatGPT・負荷・復元の追加結果は [MCP検証](mcp-verif
 
 2026-10-30にcommit `4c72b7a` の[CI](https://github.com/TkymHrt/kiroku/actions/runs/40896904387)成功後、本番version `2385cbdb-9d20-46d7-9b23-8e43faa2cf79` を公開した。[本番確認42項目](network-production-proof.json)で、両originの配信物一致・readinessのversionId・認証付き表示・セキュリティヘッダー・匿名拒否を確認した。本番の本文取得・変更は行っていない。
 
+## 編集・同期負荷の追加検証（ローカル）
+
+`156ff15` のビルドと変更後のビルドを、390px幅のEdge headless、CPU4倍減速、新規ブラウザ環境、全API模擬で比較した。15,709 bytesの架空の日記をプレビューでチェックし、保存応答を保留してから返した。応答を返す直前から「保存済み」表示後の2回目の描画フレームまでのCDP `TaskDuration` 増分は、変更前145.9 / 120.0 / 129.7ms、変更後26.6 / 23.1 / 21.5ms（各3回）。送信本文、端末の保存本文、チェック状態の一致を確認した。これはブラウザの処理時間で、通信時間・INP・初回解析速度・Android実機の測定ではない。
+
+初回JS合計はNodeのgzipで319,435→320,264 bytes。分割後に同期処理のみ更新したビルドでは依存4ファイルのハッシュが維持され、変更されたJSは28,672 bytesだった。更新時の再利用を目的とし、初回転送量削減は見込まない。
+
+`bun run check`（単体153件・Workers連携7件・静的検査・ビルド）と、ビルド済みファイルに対する `e2e/network.spec.ts`・`e2e/notes-performance.spec.ts` のPC/390px計20件が成功した。全APIは架空の応答に置換し、実データや本番環境は使用していない。日記2件が送信中のメモの端末保存と待機、枠の解放後の送信は単体テストで確認した。実回線での同期所要時間は未確認。
+
+### React最適化版の公開確認
+
+`156ff15` にローカルの最適化を加え、Preactの試作を含めずにVoidでCloudflareへ公開した。Worker version `8a915fa4-1119-40b9-ad44-51b205672b95`。既存4件のmigrationは適用済みで追加なし。独自ドメインとworkers.devで各10件の認証付きGETと各16件の匿名HEADを確認した。両方で本人session・readinessのversionId、HTMLの参照先、React版JS/CSS全6件のSHA-256とprivate immutable、HTML/session等のno-storeと保護ヘッダー、匿名時のAccessへの302が一致した。本番の日記・メモ本文の取得・変更、Android実機の操作試験は行っていない。
+
 ## 配信物の再利用とメモ編集中の計算抑制
 
 [性能調査](performance-audit.md)の2案を実装した。全体checkの静的検査・単体147件・Workers7件・buildが成功した。`server/static-cache.test.ts` と `server/security.test.ts` はビルドmanifestの許可範囲、Assetsの200/304、HTML・API・エラーの保存禁止、manifest取得失敗時の拒否を確認する。

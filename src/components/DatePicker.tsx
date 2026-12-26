@@ -42,8 +42,10 @@ export function DatePicker({
   const titleId = useId();
   const dialogId = useId();
   const { year, month, day } = dateParts(focusedDate);
-  const days = calendarDays(focusedDate);
-  const weeks = Array.from({ length: 6 }, (_, index) => days.slice(index * 7, index * 7 + 7));
+  const days = open ? calendarDays(focusedDate) : [];
+  const weeks = open
+    ? Array.from({ length: 6 }, (_, index) => days.slice(index * 7, index * 7 + 7))
+    : [];
   const displayDate = selectedDate.replaceAll("-", "/");
 
   useEffect(() => {

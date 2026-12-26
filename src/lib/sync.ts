@@ -30,7 +30,26 @@ export type SaveStatus =
 type Listener = () => void;
 type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+/** Shared by both workspaces in a tab. Wait before taking a lease or starting a deadline. */
+export class SyncQueue {
+  private available = 2;
+  private readonly waiting: (() => void)[] = [];
+
+  async run(task: () => Promise<void>): Promise<void> {
+    if (this.available > 0) this.available--;
+    else await new Promise<void>((resolve) => this.waiting.push(resolve));
+    try {
+      await task();
+    } finally {
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.available++;
+    }
+  }
+}
+
 export interface SyncOptions {
+  queue?: SyncQueue;
   repository?: DraftRepositoryLike;
   fetcher?: Fetcher;
   debounceMs?: number;
@@ -99,7 +118,9 @@ export class DiarySyncEngine {
   private readonly channelName: string;
   private readonly measureBody: (body: string) => number;
   private readonly owner = crypto.randomUUID();
+  private readonly queue: SyncQueue;
   private readonly records = new Map<string, Draft>();
+  private readonly unsynced = new Set<string>();
   private readonly listeners = new Set<Listener>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly localQueues = new Map<string, Promise<void>>();
@@ -113,6 +134,7 @@ export class DiarySyncEngine {
   private stopped = false;
 
   constructor(options: SyncOptions = {}) {
+    this.queue = options.queue ?? new SyncQueue();
     this.repository = options.repository ?? createDraftRepository();
     this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
     this.debounceMs = options.debounceMs ?? 1000;
@@ -133,8 +155,9 @@ export class DiarySyncEngine {
     } catch {
       /* Opening a date exposes a recoverable scratch editor. */
     }
+    if (this.stopped) return;
     for (const record of records) {
-      if (!this.failedLocal.has(record.date)) this.apply(record, record.date);
+      if (!this.failedLocal.has(record.date)) this.apply(record, record.date, false);
     }
     if (this.browserEvents && typeof window !== "undefined") {
       window.addEventListener("online", this.onWake);
@@ -178,8 +201,19 @@ export class DiarySyncEngine {
   getDraft(date: string): Draft | undefined {
     return this.records.get(date);
   }
-  getDrafts(): Draft[] {
-    return [...this.records.values()];
+  getDrafts(): Iterable<Draft> {
+    return this.records.values();
+  }
+
+  getUnsyncedCount(): number {
+    return this.unsynced.size;
+  }
+
+  private remember(date: string, record: Draft | null): void {
+    if (record) this.records.set(date, record);
+    else this.records.delete(date);
+    if (record?.dirty || record?.pending) this.unsynced.add(date);
+    else this.unsynced.delete(date);
   }
 
   getStatus(date: string): SaveStatus {
@@ -216,13 +250,13 @@ export class DiarySyncEngine {
             "端末内保存を利用できません。本文はこの画面にだけ保持しています。画面を閉じず、コピーまたはMarkdown保存で退避してください。",
         },
       };
-      this.records.set(date, scratch);
+      this.remember(date, scratch);
       this.failedLocal.add(date);
       this.emit();
       return scratch;
     }
-    if (stored) this.records.set(date, stored);
-    else if (!this.records.has(date)) this.records.set(date, emptyDraft(date));
+    if (stored) this.remember(date, stored);
+    else if (!this.records.has(date)) this.remember(date, emptyDraft(date));
     this.emit();
     return this.records.get(date) ?? emptyDraft(date);
   }
@@ -243,7 +277,7 @@ export class DiarySyncEngine {
       if (this.failedLocal.has(date)) {
         const current = this.records.get(date) ?? emptyDraft(date);
         if (current.problem?.kind === "storage") {
-          this.records.set(date, {
+          this.remember(date, {
             ...current,
             diary: response.diary,
             epoch: response.epoch,
@@ -334,7 +368,7 @@ export class DiarySyncEngine {
       updatedAt: this.iso(),
       unsyncedSince: previous.unsyncedSince ?? this.iso(),
     };
-    this.records.set(date, optimistic);
+    this.remember(date, optimistic);
     this.localCounts.set(date, (this.localCounts.get(date) ?? 0) + 1);
     this.emit();
     const previousQueue = this.localQueues.get(date) ?? Promise.resolve();
@@ -389,7 +423,7 @@ export class DiarySyncEngine {
                   message:
                     "端末内保存に失敗しました。画面を閉じず、本文をコピーまたはMarkdown保存で退避してください。",
                 };
-          this.records.set(date, { ...latest, problem });
+          this.remember(date, { ...latest, problem });
           this.failedLocal.add(date);
           throw error;
         } finally {
@@ -422,6 +456,14 @@ export class DiarySyncEngine {
     await Promise.all(
       targets.map(async (target) => {
         const memory = this.records.get(target);
+        // Retrying all changes must not rewrite every clean cached document in IndexedDB.
+        if (
+          !date &&
+          !this.failedLocal.has(target) &&
+          !memory?.problem &&
+          !this.unsynced.has(target)
+        )
+          return;
         if (this.failedLocal.has(target) && memory) {
           if (memory.problem?.kind === "conflict") {
             throw new Error(
@@ -573,11 +615,13 @@ export class DiarySyncEngine {
   private async syncDay(date: string): Promise<void> {
     const existing = this.active.get(date);
     if (existing) return existing;
-    const task = this.runSync(date).finally(() => {
-      this.active.delete(date);
-      this.syncing.delete(date);
-      this.emit();
-    });
+    const task = this.queue
+      .run(() => this.runSync(date))
+      .finally(() => {
+        this.active.delete(date);
+        this.syncing.delete(date);
+        this.emit();
+      });
     this.active.set(date, task);
     return task;
   }
@@ -880,7 +924,7 @@ export class DiarySyncEngine {
         this.schedule(date, (saved.retryAt ?? this.now()) - this.now());
     } catch {
       const record = this.records.get(date) ?? emptyDraft(date);
-      this.records.set(date, {
+      this.remember(date, {
         ...record,
         problem: {
           kind: "storage",
@@ -924,7 +968,7 @@ export class DiarySyncEngine {
     return result;
   }
 
-  private apply(record: Draft | null, date: string): void {
+  private apply(record: Draft | null, date: string, notify = true): void {
     const memory = this.records.get(date);
     // Metadata acknowledgements must never replace a more recent not-yet-committed keystroke.
     if (
@@ -933,16 +977,15 @@ export class DiarySyncEngine {
       memory.revision > record.revision &&
       (this.localCounts.get(date) ?? 0) > 0
     ) {
-      this.records.set(date, {
+      this.remember(date, {
         ...record,
         body: memory.body,
         revision: memory.revision,
         dirty: true,
         updatedAt: memory.updatedAt,
       });
-    } else if (record) this.records.set(date, record);
-    else this.records.delete(date);
-    this.emit();
+    } else this.remember(date, record);
+    if (notify) this.emit();
   }
 
   private async refreshFromOtherTab(date: string): Promise<void> {

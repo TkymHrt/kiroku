@@ -9,7 +9,7 @@ import {
   summarizeNote,
 } from "../src/lib/notes";
 import { ApiError, errorResponse } from "./errors";
-import { getEpoch } from "./diaries";
+import { getEpoch, listWithEpoch } from "./diaries";
 import { validateMutation } from "./validation";
 
 type Connection = Pick<D1Database, "prepare" | "batch">;
@@ -317,13 +317,18 @@ export async function listNotes(db: Connection, input: unknown) {
     scope === "trash"
       ? "deleted_at IS NOT NULL"
       : `deleted_at IS NULL AND archived = ${scope === "archived" ? 1 : 0}`;
-  const rows = await db
-    .prepare(
-      `SELECT id, title, pinned, archived, excerpt, task_count, completed_count, version, deleted_at, created_at, updated_at FROM notes WHERE ${state} AND (instr(lower(title), lower(?)) > 0 OR instr(lower(body), lower(?)) > 0) ${seek ? "AND (pinned, updated_at, id) < (?, ?, ?)" : ""} ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT 31`,
-    )
-    .bind(query, query, ...(seek ?? []))
-    .all<NoteRow>();
-  const items: NoteSummary[] = rows.results.slice(0, 30).map((row) => {
+  const search = query
+    ? "AND (instr(lower(title), lower(?)) > 0 OR instr(lower(body), lower(?)) > 0)"
+    : "";
+  const statement = db.prepare(
+    `SELECT id, title, pinned, archived, excerpt, task_count, completed_count, version, deleted_at, created_at, updated_at FROM notes WHERE ${state} ${search} ${seek ? "AND (pinned, updated_at, id) < (?, ?, ?)" : ""} ORDER BY pinned DESC, updated_at DESC, id DESC LIMIT 31`,
+  );
+  const params = [...(query ? [query, query] : []), ...(seek ?? [])];
+  const { rows, epoch } = await listWithEpoch<NoteRow>(
+    db,
+    params.length ? statement.bind(...params) : statement,
+  );
+  const items: NoteSummary[] = rows.slice(0, 30).map((row) => {
     const { body: _body, ...note } = toNote(row);
     return {
       ...note,
@@ -336,9 +341,9 @@ export async function listNotes(db: Connection, input: unknown) {
   return {
     items,
     nextCursor:
-      rows.results.length > 30 && last
+      rows.length > 30 && last
         ? btoa(JSON.stringify([Number(last.pinned), last.updatedAt, last.id]))
         : null,
-    epoch: await getEpoch(db),
+    epoch,
   };
 }
