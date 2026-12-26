@@ -702,10 +702,14 @@ export class DiarySyncEngine {
       }
       if (!record || record.problem?.kind === "conflict") return;
     }
+    let skippedWhileSuspended = false;
     const claimed = await this.change(date, (current) => {
+      if (this.suspended) {
+        skippedWhileSuspended = true;
+        return current;
+      }
       if (
         this.stopped ||
-        this.suspended ||
         !current ||
         (current.lease && current.lease.owner !== this.owner && current.lease.until > this.now())
       )
@@ -719,6 +723,11 @@ export class DiarySyncEngine {
         lease: { owner: this.owner, until: this.now() + this.requestTimeoutMs + 10_000 },
       };
     });
+    if (skippedWhileSuspended) {
+      // A pageshow timer may have joined this still-active task before IndexedDB committed.
+      if (!this.suspended && (claimed?.dirty || claimed?.pending)) this.schedule(date, 0);
+      return;
+    }
     if (!claimed?.pending || claimed.lease?.owner !== this.owner) {
       if (claimed?.lease) this.schedule(date, Math.max(100, claimed.lease.until - this.now()));
       return;
