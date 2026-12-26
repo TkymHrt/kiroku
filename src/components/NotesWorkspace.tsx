@@ -6,8 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type Ref,
-} from "react";
+} from "preact/hooks";
+import type { Ref } from "preact";
 import {
   Archive,
   ArchiveRestore,
@@ -27,7 +27,7 @@ import {
   Undo2,
   X,
   AlertCircle,
-} from "lucide-react";
+} from "lucide-preact";
 import { type DiarySyncEngine, type SaveStatus } from "../lib/sync";
 import { withNetworkDeadline } from "../lib/network";
 import { useUnsyncedWarning } from "../lib/use-unsynced-warning";
@@ -162,16 +162,16 @@ export function NotesWorkspace({
     action: () => Promise<void>;
   } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const listSequence = useRef(0);
-  const listRequest = useRef<AbortController | null>(null);
-  const openSequence = useRef(0);
+  const listSequenceRef = useRef(0);
+  const listRequestRef = useRef<AbortController | null>(null);
+  const openSequenceRef = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
-  const latestContent = useRef(content);
+  const latestContentRef = useRef(content);
   useLayoutEffect(() => {
-    latestContent.current = content;
+    latestContentRef.current = content;
   }, [content]);
 
-  useEffect(
+  useLayoutEffect(
     () =>
       engine.subscribe(() => {
         setTick((value) => value + 1);
@@ -184,7 +184,7 @@ export function NotesWorkspace({
   useEffect(
     () => () => {
       // A background refresh may finish after this workspace has been closed.
-      ++openSequence.current;
+      ++openSequenceRef.current;
     },
     [],
   );
@@ -192,7 +192,7 @@ export function NotesWorkspace({
     onEditingChange(selected !== null);
     return () => onEditingChange(false);
   }, [selected, onEditingChange]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (confirmation) dialog.current?.showModal();
   }, [confirmation]);
   useEffect(() => {
@@ -201,7 +201,7 @@ export function NotesWorkspace({
       const draft = engine.getDraft(selected);
       // Changed documents already have the engine's durable retry queue.
       if (draft?.problem?.kind === "network" && !draft.dirty && !draft.pending)
-        void refreshNote(selected, openSequence.current);
+        void refreshNote(selected, openSequenceRef.current);
     };
     window.addEventListener("online", reconnect);
     window.addEventListener("focus", reconnect);
@@ -213,10 +213,10 @@ export function NotesWorkspace({
   }, [selected, opening, engine]);
 
   async function load(append = false) {
-    const sequence = ++listSequence.current;
-    listRequest.current?.abort();
+    const sequence = ++listSequenceRef.current;
+    listRequestRef.current?.abort();
     const controller = new AbortController();
-    listRequest.current = controller;
+    listRequestRef.current = controller;
     setLoading(true);
     try {
       const page = await withNetworkDeadline(
@@ -236,7 +236,7 @@ export function NotesWorkspace({
         },
         { signal: controller.signal },
       );
-      if (sequence !== listSequence.current) return;
+      if (sequence !== listSequenceRef.current) return;
       setRemote((previous) =>
         append
           ? [
@@ -248,10 +248,10 @@ export function NotesWorkspace({
       setCursor(page.nextCursor);
       setListError(false);
     } catch {
-      if (sequence === listSequence.current && !controller.signal.aborted) setListError(true);
+      if (sequence === listSequenceRef.current && !controller.signal.aborted) setListError(true);
     } finally {
-      if (sequence === listSequence.current) {
-        listRequest.current = null;
+      if (sequence === listSequenceRef.current) {
+        listRequestRef.current = null;
         setLoading(false);
       }
     }
@@ -275,9 +275,9 @@ export function NotesWorkspace({
     return () => {
       clearTimeout(timer);
       // oxlint-disable-next-line react-hooks/exhaustive-deps -- This counter cancels in-flight requests, rather than tracking a DOM node.
-      ++listSequence.current;
-      listRequest.current?.abort();
-      listRequest.current = null;
+      ++listSequenceRef.current;
+      listRequestRef.current?.abort();
+      listRequestRef.current = null;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- Query and scope define a list request; continuations are explicit.
   }, [scope, query]);
@@ -296,12 +296,12 @@ export function NotesWorkspace({
     }
   }
   async function open(id: string, fresh = false) {
-    const sequence = ++openSequence.current;
+    const sequence = ++openSequenceRef.current;
     await engine.flushLocal();
-    if (sequence !== openSequence.current) return;
-    ++listSequence.current;
-    listRequest.current?.abort();
-    listRequest.current = null;
+    if (sequence !== openSequenceRef.current) return;
+    ++listSequenceRef.current;
+    listRequestRef.current?.abort();
+    listRequestRef.current = null;
     setLoading(false);
     setSelected(id);
     setFresh(fresh);
@@ -313,11 +313,11 @@ export function NotesWorkspace({
     setRefreshing(false);
     try {
       const local = await engine.openLocal(id);
-      if (sequence !== openSequence.current) return;
+      if (sequence !== openSequenceRef.current) return;
       setContent(decodeNote(local.body));
       void refreshNote(id, sequence);
     } finally {
-      if (sequence === openSequence.current) {
+      if (sequence === openSequenceRef.current) {
         setContent(decodeNote(engine.getDraft(id)?.body ?? ""));
         setOpening(false);
       }
@@ -329,12 +329,12 @@ export function NotesWorkspace({
     try {
       await engine.refresh(id);
     } catch {
-      if (sequence === openSequence.current)
+      if (sequence === openSequenceRef.current)
         setMessage(
           "メモを読み直せませんでした。端末の内容を保持しています。もう一度お試しください。",
         );
     } finally {
-      if (sequence === openSequence.current) {
+      if (sequence === openSequenceRef.current) {
         setContent(decodeNote(engine.getDraft(id)?.body ?? ""));
         setRefreshing(false);
       }
@@ -399,7 +399,7 @@ export function NotesWorkspace({
     (next: NoteContent) => {
       if (!selected) return;
       setContent(next);
-      latestContent.current = next;
+      latestContentRef.current = next;
       void engine
         .edit(selected, encodeNote(next))
         .catch(() =>
@@ -410,12 +410,15 @@ export function NotesWorkspace({
     },
     [engine, selected],
   );
-  const editBody = useCallback((body: string) => edit({ ...latestContent.current, body }), [edit]);
+  const editBody = useCallback(
+    (body: string) => edit({ ...latestContentRef.current, body }),
+    [edit],
+  );
 
   async function back() {
-    const sequence = ++openSequence.current;
+    const sequence = ++openSequenceRef.current;
     await engine.flushLocal();
-    if (sequence !== openSequence.current) return;
+    if (sequence !== openSequenceRef.current) return;
     setSelected(null);
     setOpening(false);
     setRefreshing(false);
@@ -425,7 +428,7 @@ export function NotesWorkspace({
   }
   async function copy() {
     try {
-      await navigator.clipboard.writeText(latestContent.current.body);
+      await navigator.clipboard.writeText(latestContentRef.current.body);
       setMessage("本文をコピーしました。");
     } catch {
       setManualCopy(true);
@@ -503,7 +506,7 @@ export function NotesWorkspace({
                 placeholder="タイトル・本文を検索"
                 value={query}
                 maxLength={100}
-                onChange={(event) => filterNotes(scope, event.target.value)}
+                onInput={(event) => filterNotes(scope, event.currentTarget.value)}
               />
               {query && (
                 <button aria-label="検索をクリア" onClick={() => filterNotes(scope, "")}>
@@ -798,14 +801,14 @@ export function NotesWorkspace({
                     <input
                       value={merge.title}
                       maxLength={200}
-                      onChange={(event) => setMerge({ ...merge, title: event.target.value })}
+                      onInput={(event) => setMerge({ ...merge, title: event.currentTarget.value })}
                     />
                   </label>
                   <label>
                     統合する本文
                     <textarea
                       value={merge.body}
-                      onChange={(event) => setMerge({ ...merge, body: event.target.value })}
+                      onInput={(event) => setMerge({ ...merge, body: event.currentTarget.value })}
                     />
                   </label>
                   <button
@@ -829,7 +832,9 @@ export function NotesWorkspace({
                 maxLength={200}
                 value={content.title}
                 disabled={opening || unavailable}
-                onChange={(event) => edit({ ...latestContent.current, title: event.target.value })}
+                onInput={(event) =>
+                  edit({ ...latestContentRef.current, title: event.currentTarget.value })
+                }
               />
             ) : (
               <h1 className="note-title">{noteTitle(content)}</h1>
@@ -841,7 +846,7 @@ export function NotesWorkspace({
                     className={`text-button ${content.pinned ? "is-pinned" : ""}`}
                     aria-pressed={content.pinned}
                     disabled={opening || unavailable || (!content.title && !content.body)}
-                    onClick={() => edit({ ...latestContent.current, pinned: !content.pinned })}
+                    onClick={() => edit({ ...latestContentRef.current, pinned: !content.pinned })}
                   >
                     <Pin size={15} />
                     {content.pinned ? "固定中" : "固定する"}
@@ -850,7 +855,7 @@ export function NotesWorkspace({
                     className="text-button"
                     disabled={opening || unavailable || (!content.title && !content.body)}
                     onClick={() => {
-                      const next = { ...latestContent.current, archived: !content.archived };
+                      const next = { ...latestContentRef.current, archived: !content.archived };
                       edit(next);
                       void work(back);
                     }}
@@ -941,7 +946,11 @@ export function NotesWorkspace({
         <div className="note-manual-copy">
           <label>
             本文を選択してコピー
-            <textarea readOnly value={content.body} onFocus={(event) => event.target.select()} />
+            <textarea
+              readOnly
+              value={content.body}
+              onFocus={(event) => event.currentTarget.select()}
+            />
           </label>
           <button className="button" onClick={() => setManualCopy(false)}>
             閉じる

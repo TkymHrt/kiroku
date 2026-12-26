@@ -1,13 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import { flushSync } from "react-dom";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import {
   Check,
   CheckCheck,
@@ -30,7 +22,7 @@ import {
   Undo2,
   X,
   AlertCircle,
-} from "lucide-react";
+} from "lucide-preact";
 import { DatePicker } from "./components/DatePicker";
 import { ErrorNotice } from "./components/ErrorNotice";
 import { MarkdownEditor } from "./components/MarkdownEditor";
@@ -133,11 +125,11 @@ function Modal({
   close,
 }: {
   title: string;
-  children: ReactNode;
+  children: ComponentChildren;
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
@@ -206,50 +198,53 @@ export default function App() {
     next: string | null;
   }>({ previous: null, next: null });
   const [merge, setMerge] = useState<string | null>(null);
-  const openSequence = useRef(0);
-  const activeDate = useRef<string | null>(null);
-  const localFailure = useRef(false);
+  const openSequenceRef = useRef(0);
+  const activeDateRef = useRef<string | null>(null);
+  const localFailureRef = useRef(false);
   const sessionRef = useRef(session);
+  const redirectOnLogoutRef = useRef(false);
   useLayoutEffect(() => {
     sessionRef.current = session;
+    // Navigate only after the locked DOM has replaced private content (including bfcache).
+    if (session === "locked" && redirectOnLogoutRef.current) {
+      redirectOnLogoutRef.current = false;
+      window.location.assign("/cdn-cgi/access/logout");
+    }
   }, [session]);
-  const sessionChannel = useRef<BroadcastChannel | null>(null);
-  const authSequence = useRef(0);
-  const authController = useRef<AbortController | null>(null);
-  const listSequence = useRef(0);
-  const listController = useRef<AbortController | null>(null);
-  const neighborsController = useRef<AbortController | null>(null);
+  const sessionChannelRef = useRef<BroadcastChannel | null>(null);
+  const authSequenceRef = useRef(0);
+  const authControllerRef = useRef<AbortController | null>(null);
+  const listSequenceRef = useRef(0);
+  const listControllerRef = useRef<AbortController | null>(null);
+  const neighborsControllerRef = useRef<AbortController | null>(null);
   const copyField = useRef<HTMLTextAreaElement>(null);
 
   function cancelReadRequests() {
-    ++authSequence.current;
-    ++openSequence.current;
-    ++listSequence.current;
-    authController.current?.abort();
-    listController.current?.abort();
-    neighborsController.current?.abort();
+    ++authSequenceRef.current;
+    ++openSequenceRef.current;
+    ++listSequenceRef.current;
+    authControllerRef.current?.abort();
+    listControllerRef.current?.abort();
+    neighborsControllerRef.current?.abort();
   }
 
   function lockDisplay() {
     cancelReadRequests();
     engine.stop();
     notesEngine.stop();
-    activeDate.current = null;
-    // Commit the locked DOM before navigating to Access logout (including bfcache).
-    flushSync(() => {
-      setBody("");
-      setMerge(null);
-      setManualCopy(null);
-      setConfirm(null);
-      setOpening(false);
-      setRefreshing(false);
-      setPage("list");
-      setSession("locked");
-    });
+    activeDateRef.current = null;
+    setBody("");
+    setMerge(null);
+    setManualCopy(null);
+    setConfirm(null);
+    setOpening(false);
+    setRefreshing(false);
+    setPage("list");
+    setSession("locked");
   }
 
   const protect = useCallback((error: unknown) => {
-    localFailure.current = true;
+    localFailureRef.current = true;
     setLocalError(describeError(error, "storage"));
   }, []);
   const displayError = (
@@ -314,17 +309,17 @@ export default function App() {
   }
 
   function cancelList() {
-    ++listSequence.current;
-    listController.current?.abort();
-    listController.current = null;
+    ++listSequenceRef.current;
+    listControllerRef.current?.abort();
+    listControllerRef.current = null;
     setLoading(false);
   }
 
   async function loadList(trash = false, append = false) {
-    listController.current?.abort();
+    listControllerRef.current?.abort();
     const controller = new AbortController();
-    listController.current = controller;
-    const sequence = ++listSequence.current;
+    listControllerRef.current = controller;
+    const sequence = ++listSequenceRef.current;
     setLoading(true);
     try {
       const after = trash ? trashCursor : cursor;
@@ -332,7 +327,7 @@ export default function App() {
         `/api/diaries?trash=${trash ? "1" : "0"}${append && after ? `&before=${encodeURIComponent(after)}` : ""}`,
         controller.signal,
       );
-      if (sequence !== listSequence.current) return;
+      if (sequence !== listSequenceRef.current) return;
       const assign = trash ? setTrashItems : setItems;
       assign((previous) =>
         append
@@ -350,25 +345,25 @@ export default function App() {
       setNotice("");
       setIssue((previous) => (previous?.operation === "list" ? null : previous));
     } catch (error) {
-      if (sequence !== listSequence.current || controller.signal.aborted) return;
+      if (sequence !== listSequenceRef.current || controller.signal.aborted) return;
       setListFailure((previous) => ({
         ...previous,
         [trash ? "trash" : "list"]: true,
       }));
       displayError(error, "list", () => loadList(trash, append));
     } finally {
-      if (sequence === listSequence.current) {
-        listController.current = null;
+      if (sequence === listSequenceRef.current) {
+        listControllerRef.current = null;
         setLoading(false);
       }
     }
   }
 
   async function authenticate() {
-    const sequence = ++authSequence.current;
-    authController.current?.abort();
+    const sequence = ++authSequenceRef.current;
+    authControllerRef.current?.abort();
     const controller = new AbortController();
-    authController.current = controller;
+    authControllerRef.current = controller;
     setSession("loading");
     setIssue(null);
     try {
@@ -377,10 +372,10 @@ export default function App() {
         controller.signal,
       );
       if (!current.authenticated) throw new AppRequestError(401, "AUTH_REQUIRED");
-      if (sequence !== authSequence.current) return;
+      if (sequence !== authSequenceRef.current) return;
       setEmail(current.email);
       await Promise.all([engine.start(), notesEngine.start()]);
-      if (sequence !== authSequence.current) {
+      if (sequence !== authSequenceRef.current) {
         engine.stop();
         notesEngine.stop();
         return;
@@ -388,7 +383,7 @@ export default function App() {
       setSession("ready");
       void loadList();
     } catch (error) {
-      if (sequence !== authSequence.current) return;
+      if (sequence !== authSequenceRef.current) return;
       engine.stop();
       notesEngine.stop();
       setSession("error");
@@ -396,11 +391,11 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const unsubscribe = engine.subscribe(() => {
       setTick((value) => value + 1);
-      const target = activeDate.current;
-      if (!target || localFailure.current) return;
+      const target = activeDateRef.current;
+      if (!target || localFailureRef.current) return;
       const draft = engine.getDraft(target);
       if (draft) setBody(draft.body);
     });
@@ -410,7 +405,7 @@ export default function App() {
     void authenticate();
     if (typeof BroadcastChannel !== "undefined") {
       const channel = new BroadcastChannel("kiroku-session");
-      sessionChannel.current = channel;
+      sessionChannelRef.current = channel;
       channel.onmessage = (event) => {
         if (event.data === "logout") lockDisplay();
       };
@@ -425,10 +420,10 @@ export default function App() {
       refreshAfterReconnect();
     };
     const refreshAfterReconnect = () => {
-      if (sessionRef.current !== "ready" || !activeDate.current) return;
-      const current = engine.getDraft(activeDate.current);
+      if (sessionRef.current !== "ready" || !activeDateRef.current) return;
+      const current = engine.getDraft(activeDateRef.current);
       if (current?.problem?.kind === "network" && !current.dirty && !current.pending)
-        void refreshDiary(activeDate.current, openSequence.current);
+        void refreshDiary(activeDateRef.current, openSequenceRef.current);
     };
     window.addEventListener("focus", focus);
     window.addEventListener("online", refreshAfterReconnect);
@@ -438,8 +433,8 @@ export default function App() {
       unsubscribeNotes();
       engine.stop();
       notesEngine.stop();
-      sessionChannel.current?.close();
-      sessionChannel.current = null;
+      sessionChannelRef.current?.close();
+      sessionChannelRef.current = null;
       window.removeEventListener("focus", focus);
       window.removeEventListener("online", refreshAfterReconnect);
     };
@@ -463,7 +458,7 @@ export default function App() {
     }
     try {
       await engine.flushLocal();
-      if (localFailure.current)
+      if (localFailureRef.current)
         throw new Error(
           "この画面の本文を端末に保存できていません。コピーまたはMarkdown保存で退避してから端末保存を再試行してください。",
         );
@@ -475,13 +470,13 @@ export default function App() {
   }
 
   async function navigate(target: Page) {
-    const sequence = ++openSequence.current;
-    if (!(await canLeave()) || sequence !== openSequence.current) return;
+    const sequence = ++openSequenceRef.current;
+    if (!(await canLeave()) || sequence !== openSequenceRef.current) return;
     cancelList();
-    neighborsController.current?.abort();
+    neighborsControllerRef.current?.abort();
     setOpening(false);
     setRefreshing(false);
-    activeDate.current = null;
+    activeDateRef.current = null;
     setPage(target);
     setMerge(null);
     setNotice("");
@@ -495,11 +490,11 @@ export default function App() {
       displayError(new AppRequestError(400, "INVALID_DATE"), "open");
       return;
     }
-    const sequence = ++openSequence.current;
-    if (!(await canLeave()) || sequence !== openSequence.current) return;
+    const sequence = ++openSequenceRef.current;
+    if (!(await canLeave()) || sequence !== openSequenceRef.current) return;
     cancelList();
-    neighborsController.current?.abort();
-    activeDate.current = target;
+    neighborsControllerRef.current?.abort();
+    activeDateRef.current = target;
     setDate(target);
     setDateInput(target);
     setMode("edit");
@@ -515,25 +510,25 @@ export default function App() {
     try {
       draft = await engine.openLocal(target);
     } catch (error) {
-      if (sequence === openSequence.current) {
+      if (sequence === openSequenceRef.current) {
         setOpening(false);
         protect(error);
       }
       return;
     }
-    if (sequence !== openSequence.current) return;
+    if (sequence !== openSequenceRef.current) return;
     setBody(draft.body);
     setOpening(false);
     window.scrollTo({ top: 0 });
     void refreshDiary(target, sequence);
     const controller = new AbortController();
-    neighborsController.current = controller;
+    neighborsControllerRef.current = controller;
     void api<{
       previous: string | null;
       next: string | null;
     }>(`/api/diaries/${target}/neighbors`, controller.signal)
       .then((response) => {
-        if (sequence === openSequence.current) setNeighbors(response);
+        if (sequence === openSequenceRef.current) setNeighbors(response);
       })
       .catch(() => {});
   }
@@ -542,11 +537,11 @@ export default function App() {
     setRefreshing(true);
     try {
       await engine.refresh(target);
-      if (sequence === openSequence.current) setBody(engine.getDraft(target)?.body ?? "");
+      if (sequence === openSequenceRef.current) setBody(engine.getDraft(target)?.body ?? "");
     } catch (error) {
-      if (sequence === openSequence.current) protect(error);
+      if (sequence === openSequenceRef.current) protect(error);
     } finally {
-      if (sequence === openSequence.current) setRefreshing(false);
+      if (sequence === openSequenceRef.current) setRefreshing(false);
     }
   }
 
@@ -646,7 +641,7 @@ export default function App() {
     try {
       await engine.retry(date);
       await engine.flushLocal(date);
-      localFailure.current = false;
+      localFailureRef.current = false;
       setLocalError(null);
       setIssue(null);
     } catch (error) {
@@ -779,9 +774,9 @@ export default function App() {
       label: "ログアウト",
       action: async () => {
         if (!(await canLeave())) return;
-        sessionChannel.current?.postMessage("logout");
+        sessionChannelRef.current?.postMessage("logout");
+        redirectOnLogoutRef.current = email !== "local-development";
         lockDisplay();
-        if (email !== "local-development") window.location.assign("/cdn-cgi/access/logout");
       },
     });
   }
@@ -860,7 +855,7 @@ export default function App() {
           readOnly
           rows={10}
           autoFocus
-          onFocus={(event) => event.target.select()}
+          onFocus={(event) => event.currentTarget.select()}
         />
         <div className="dialog-actions">
           <button
@@ -1401,7 +1396,7 @@ export default function App() {
                       統合するMarkdown
                       <textarea
                         value={merge}
-                        onChange={(event) => setMerge(event.target.value)}
+                        onInput={(event) => setMerge(event.currentTarget.value)}
                         rows={10}
                       />
                     </label>

@@ -1,11 +1,10 @@
 import { defineConfig } from "vite-plus";
 import { voidPlugin } from "void";
-import react from "@vitejs/plugin-react";
 import { staticCache } from "./build/static-cache";
 
 export default defineConfig(({ mode }) => ({
   // Node tests use Vitest's server; Void owns the development/build environments.
-  plugins: mode === "test" ? [] : [react(), voidPlugin(), staticCache()],
+  plugins: mode === "test" ? [] : [voidPlugin(), staticCache()],
   server: { host: "127.0.0.1" },
   // Keep editing and preview available offline after startup, but reuse unchanged code on updates.
   environments: {
@@ -18,8 +17,8 @@ export default defineConfig(({ mode }) => ({
               groups: [
                 { name: "editor", test: /node_modules[\\/]@codemirror[\\/]/, priority: 2 },
                 {
-                  name: "react",
-                  test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                  name: "preact",
+                  test: /node_modules[\\/]preact[\\/]/,
                   priority: 2,
                 },
                 { name: "vendor", test: /node_modules[\\/]/, priority: 1 },

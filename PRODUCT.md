@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Void + React + TypeScript、Cloudflare Workers / D1、Drizzle、Bun/mise、CodeMirror 6、react-markdown + remark-gfm。
+Void + Preact 11 + TypeScript、Cloudflare Workers / D1、Drizzle、Bun/mise、CodeMirror 6、unified + remark-gfm + remark-rehype。
 
 ## Users
 

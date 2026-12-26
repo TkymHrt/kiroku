@@ -1,7 +1,13 @@
-import { Children, isValidElement, memo, useId } from "react";
-import Markdown from "react-markdown";
+import type { Element } from "hast";
+import { toJsxRuntime } from "hast-util-to-jsx-runtime";
+import { isValidElement, toChildArray, type ComponentChildren } from "preact";
+import { useId, useMemo } from "preact/hooks";
+import { Fragment, jsx, jsxs } from "preact/jsx-runtime";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
+import { unified } from "unified";
 import { safeUrl } from "../lib/formatting";
 
 interface MarkdownNode {
@@ -42,80 +48,100 @@ function taskPositions() {
   };
 }
 
-export const MarkdownPreview = memo(function MarkdownPreview({
-  body,
-  onChange,
-  readOnly = false,
-  label = "日記のプレビュー",
-  comfortableTasks = false,
-}: {
+const markdown = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkBreaks)
+  .use(taskPositions)
+  .use(remarkRehype, {
+    handlers: { html: (_, node) => ({ type: "text", value: node.value }) },
+  })
+  .freeze();
+
+type ElementProps = { node: Element; children?: ComponentChildren };
+
+type Props = {
   body: string;
   onChange: (body: string) => void;
   readOnly?: boolean;
   label?: string;
   comfortableTasks?: boolean;
-}) {
+};
+
+export function MarkdownPreview({
+  body,
+  onChange,
+  readOnly = false,
+  label = "日記のプレビュー",
+  comfortableTasks = false,
+}: Props) {
   const taskIds = useId();
+  const content = useMemo(() => {
+    const tree = markdown.runSync(markdown.parse(body), body);
+    return toJsxRuntime(tree, {
+      Fragment,
+      jsx,
+      jsxs,
+      passNode: true,
+      components: {
+        a: ({ node: _node, href, ...props }: ElementProps & { href: string }) => (
+          <a {...props} href={safeUrl(href)} target="_blank" rel="noopener noreferrer" />
+        ),
+        img: ({ src, alt }: { src: string; alt?: string }) => {
+          const href = safeUrl(src);
+          return href ? (
+            <a href={href} target="_blank" rel="noopener noreferrer">
+              画像: {alt || href}
+            </a>
+          ) : (
+            <span>画像: {alt || "リンクは無効です"}</span>
+          );
+        },
+        input: () => null,
+        li: ({ node, children, ...props }: ElementProps) => {
+          const offset = node.properties["data-task-offset"];
+          if (offset === undefined) return <li {...props}>{children}</li>;
+          const checked =
+            node.properties["data-task-checked"] === true ||
+            node.properties["data-task-checked"] === "true";
+          const textId = `${taskIds}-task-${String(offset)}`;
+          const parts = toChildArray(children);
+          const nestedAt = parts.findIndex(
+            (part) => isValidElement(part) && (part.type === "ul" || part.type === "ol"),
+          );
+          const splitAt = nestedAt < 0 ? parts.length : nestedAt;
+          const checkbox = (
+            <input
+              aria-labelledby={textId}
+              type="checkbox"
+              checked={checked}
+              disabled={readOnly}
+              onChange={() => {
+                const at = Number(offset);
+                if (body[at - 1] === "[" && body[at + 1] === "]")
+                  onChange(body.slice(0, at) + (checked ? " " : "x") + body.slice(at + 1));
+              }}
+            />
+          );
+          return (
+            <li className="task-list-item">
+              {comfortableTasks ? <label className="task-toggle">{checkbox}</label> : checkbox}
+              <div>
+                <div className="task-description" id={textId}>
+                  {parts.slice(0, splitAt)}
+                </div>
+                {parts.slice(splitAt)}
+              </div>
+            </li>
+          );
+        },
+      },
+    });
+  }, [body, onChange, readOnly, comfortableTasks, taskIds]);
   return (
     <article className="markdown-preview" aria-label={label}>
       {!body && <p className="empty-preview">まだ本文がありません。編集タブから記録できます。</p>}
-      <Markdown
-        remarkPlugins={[remarkGfm, remarkBreaks, taskPositions]}
-        urlTransform={safeUrl}
-        components={{
-          a: ({ node: _node, ...props }) => (
-            <a {...props} target="_blank" rel="noopener noreferrer" />
-          ),
-          img: ({ src, alt }) =>
-            src ? (
-              <a href={safeUrl(src)} target="_blank" rel="noopener noreferrer">
-                画像: {alt || src}
-              </a>
-            ) : (
-              <span>画像: {alt || "リンクは無効です"}</span>
-            ),
-          input: () => null,
-          li: ({ node, children, ...props }) => {
-            const offset = node?.properties["data-task-offset"];
-            if (offset === undefined) return <li {...props}>{children}</li>;
-            const checked =
-              node?.properties["data-task-checked"] === true ||
-              node?.properties["data-task-checked"] === "true";
-            const textId = `${taskIds}-task-${String(offset)}`;
-            const parts = Children.toArray(children);
-            const nestedAt = parts.findIndex(
-              (part) => isValidElement(part) && (part.type === "ul" || part.type === "ol"),
-            );
-            const splitAt = nestedAt < 0 ? parts.length : nestedAt;
-            const checkbox = (
-              <input
-                aria-labelledby={textId}
-                type="checkbox"
-                checked={checked}
-                disabled={readOnly}
-                onChange={() => {
-                  const at = Number(offset);
-                  if (body[at - 1] === "[" && body[at + 1] === "]")
-                    onChange(body.slice(0, at) + (checked ? " " : "x") + body.slice(at + 1));
-                }}
-              />
-            );
-            return (
-              <li className="task-list-item">
-                {comfortableTasks ? <label className="task-toggle">{checkbox}</label> : checkbox}
-                <div>
-                  <div className="task-description" id={textId}>
-                    {parts.slice(0, splitAt)}
-                  </div>
-                  {parts.slice(splitAt)}
-                </div>
-              </li>
-            );
-          },
-        }}
-      >
-        {body}
-      </Markdown>
+      {content}
     </article>
   );
-});
+}

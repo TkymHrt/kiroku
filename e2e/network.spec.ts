@@ -300,6 +300,28 @@ test("new diary can be written locally before its remote lookup finishes", async
   await expect(page.getByLabel("日記のプレビュー")).toContainText("回線が遅い日の新しい記録");
 });
 
+test("the 24-hour warning follows the unsynced diary across date changes", async ({
+  page,
+  network,
+}) => {
+  await page.clock.install();
+  network.stallMutations = true;
+  await page.goto("/");
+  await chooseDate(page, date);
+  await diaryEditor(page).fill("端末に残す記録");
+  await expect.poll(() => network.pending.length).toBeGreaterThan(0);
+  const warning = page.getByText(/24時間以上サーバーに保存されていません/);
+  await page.clock.fastForward(23 * 60 * 60 * 1000);
+  await expect(warning).toHaveCount(0);
+  await page.clock.fastForward(60 * 60 * 1000);
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", { name: "日記一覧に戻る", exact: true }).click();
+  await chooseDate(page, "2081-11-02");
+  await expect(diaryEditor(page)).toBeEditable();
+  await expect(warning).toHaveCount(0);
+  await expect.poll(() => localBodies(page)).toContain("端末に残す記録");
+});
+
 test("new note stays editable and locally saved during a stalled lookup", async ({
   page,
   network,

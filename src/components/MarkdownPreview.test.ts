@@ -1,12 +1,30 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { createElement } from "preact";
+import { renderToString } from "preact-render-to-string";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { MarkdownPreview } from "./MarkdownPreview";
 
 const preview = (body: string, onChange = vi.fn()) =>
-  renderToStaticMarkup(createElement(MarkdownPreview, { body, onChange }));
+  renderToString(createElement(MarkdownPreview, { body, onChange }));
 
-describe("diary Markdown preview line breaks", () => {
+describe("diary Markdown preview", () => {
+  it("renders raw tags as text and never emits images or unsafe URLs", () => {
+    const html = preview(
+      '<img src="https://example.com/raw">\n\n[危険](javascript:alert(1)) ![画像](https://example.com/image) ![無効](data:text/html,unsafe)',
+    );
+    expect(html).toContain("&lt;img");
+    expect(html).not.toMatch(/<img|javascript:|data:text/i);
+    expect(html).toContain('href="https://example.com/image"');
+    expect(html).toContain("画像: 無効");
+  });
+
+  it("keeps GFM tables, strikethrough and autolinks", () => {
+    const html = preview("| 列 |\n| --- |\n| ~~変更~~ |\n\nhttps://example.com");
+    expect(html).toContain("<table>");
+    expect(html).toContain("<del>変更</del>");
+    expect(html).toContain('href="https://example.com"');
+    expect(html).toContain('rel="noopener noreferrer"');
+  });
+
   it.each(["\n", "\r\n"])("shows a single %j newline without changing the source", (newline) => {
     const body = `一行目${newline}二行目${newline}**三行目**`;
     const onChange = vi.fn();
@@ -40,7 +58,7 @@ describe("diary Markdown preview line breaks", () => {
     const html = preview(body);
 
     expect(html.match(/type="checkbox"/g)).toHaveLength(3);
-    expect(html.match(/checked=""/g)).toHaveLength(1);
+    expect(html.match(/ checked(?=[\s/>])/g)).toHaveLength(1);
     expect(html).toContain("前文<br/>\n続き");
     expect(html).toContain("同じ項目<br/>\n説明の続き");
   });

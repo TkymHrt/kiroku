@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useLayoutEffect, useId, useRef, useState } from "preact/hooks";
+import { createPortal, type TargetedKeyboardEvent } from "preact";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, X } from "lucide-preact";
 import { isDiaryDate, tokyoToday } from "../lib/types";
 import {
   WEEKDAYS,
@@ -38,7 +38,7 @@ export function DatePicker({
   const [today, setToday] = useState(tokyoToday);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const moveFocus = useRef(false);
+  const moveFocusRef = useRef(false);
   const titleId = useId();
   const dialogId = useId();
   const { year, month, day } = dateParts(focusedDate);
@@ -48,7 +48,7 @@ export function DatePicker({
     : [];
   const displayDate = selectedDate.replaceAll("-", "/");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     const element = dialog.current;
     element?.showModal();
@@ -58,14 +58,14 @@ export function DatePicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  useEffect(() => {
-    if (!open || !moveFocus.current) return;
-    moveFocus.current = false;
+  useLayoutEffect(() => {
+    if (!open || !moveFocusRef.current) return;
+    moveFocusRef.current = false;
     dialog.current?.querySelector<HTMLButtonElement>(`[data-date="${focusedDate}"]`)?.focus();
   }, [focusedDate, open]);
 
   function close() {
-    moveFocus.current = false;
+    moveFocusRef.current = false;
     dialog.current?.close();
     setOpen(false);
     trigger.current?.focus();
@@ -80,12 +80,12 @@ export function DatePicker({
     setFocusedDate(dateKey(nextYear, nextMonth, Math.min(day, monthLength(nextYear, nextMonth))));
   }
 
-  function handleCalendarKey(event: KeyboardEvent<HTMLDivElement>) {
+  function handleCalendarKey(event: TargetedKeyboardEvent<HTMLDivElement>) {
     if (!(event.target instanceof HTMLButtonElement) || !event.target.dataset.date) return;
     const next = calendarKeyDate(event.target.dataset.date, event.key, event.shiftKey);
     if (!next) return;
     event.preventDefault();
-    moveFocus.current = next !== focusedDate;
+    moveFocusRef.current = next !== focusedDate;
     setFocusedDate(next);
   }
 
@@ -164,7 +164,7 @@ export function DatePicker({
                     className="date-picker-select"
                     aria-label="年"
                     value={year}
-                    onChange={(event) => changeMonth(Number(event.target.value), month)}
+                    onChange={(event) => changeMonth(Number(event.currentTarget.value), month)}
                   >
                     {calendarYears(year).map((option) => (
                       <option key={option} value={option}>
@@ -179,7 +179,7 @@ export function DatePicker({
                     className="date-picker-select"
                     aria-label="月"
                     value={month}
-                    onChange={(event) => changeMonth(year, Number(event.target.value))}
+                    onChange={(event) => changeMonth(year, Number(event.currentTarget.value))}
                   >
                     {Array.from({ length: 12 }, (_, index) => (
                       <option key={index} value={index + 1}>

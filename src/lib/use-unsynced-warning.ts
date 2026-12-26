@@ -1,15 +1,13 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useEffect, useState } from "preact/hooks";
 
 export function useUnsyncedWarning(since: string | null | undefined) {
   const deadline = since ? Date.parse(since) + 86_400_000 : Infinity;
-  const subscribe = useCallback(
-    (notify: () => void) => {
-      const delay = deadline - Date.now();
-      if (!Number.isFinite(delay) || delay <= 0) return () => {};
-      const timer = window.setTimeout(notify, delay);
-      return () => window.clearTimeout(timer);
-    },
-    [deadline],
-  );
-  return useSyncExternalStore(subscribe, () => Date.now() >= deadline);
+  const [now, setNow] = useState(Date.now);
+  const overdue = now >= deadline;
+  useEffect(() => {
+    if (overdue || !Number.isFinite(deadline)) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), deadline - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [deadline, now, overdue]);
+  return overdue;
 }

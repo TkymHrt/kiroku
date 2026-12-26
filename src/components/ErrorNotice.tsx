@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircle, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { AlertCircle, Copy, ExternalLink, RefreshCw } from "lucide-preact";
 import type { UiError } from "../lib/ui-errors";
 
 export function ErrorNotice({
@@ -17,7 +18,7 @@ export function ErrorNotice({
   retryLabel?: string;
   busy?: boolean;
   onCopyReport: () => void;
-  children?: ReactNode;
+  children?: ComponentChildren;
   danger?: boolean;
   retryAfterUntil?: number;
 }) {

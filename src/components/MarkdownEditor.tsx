@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Annotation, EditorState, type Extension } from "@codemirror/state";
 import {
   EditorView,
@@ -11,7 +11,7 @@ import { defaultKeymap, history, historyKeymap, undo, redo } from "@codemirror/c
 import { markdown } from "@codemirror/lang-markdown";
 import { syntaxHighlighting, HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { Bold, Italic, Heading, List, ListOrdered, ListTodo, Undo2, Redo2 } from "lucide-react";
+import { Bold, Italic, Heading, List, ListOrdered, ListTodo, Undo2, Redo2 } from "lucide-preact";
 import { continueNumberedList, formatSource, type FormatAction } from "../lib/formatting";
 
 interface Props {
@@ -57,7 +57,7 @@ const highlighting = HighlightStyle.define([
   { tag: tags.quote, color: "#637064" },
 ]);
 
-export const MarkdownEditor = memo(function MarkdownEditor({
+export function MarkdownEditor({
   value,
   onChange,
   hidden,
@@ -66,14 +66,14 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   autoFocus = false,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
-  const view = useRef<EditorView | null>(null);
-  const change = useRef(onChange);
+  const viewRef = useRef<EditorView | null>(null);
+  const changeRef = useRef(onChange);
   const [composing, setComposing] = useState(false);
   useLayoutEffect(() => {
-    change.current = onChange;
+    changeRef.current = onChange;
   }, [onChange]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!host.current) return;
     const extensions: Extension[] = [
       history(),
@@ -96,7 +96,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
           update.docChanged &&
           !update.transactions.every((transaction) => transaction.annotation(externalChange))
         )
-          change.current(update.state.doc.toString());
+          changeRef.current(update.state.doc.toString());
       }),
       EditorView.domEventHandlers({
         compositionstart: () => {
@@ -113,17 +113,17 @@ export const MarkdownEditor = memo(function MarkdownEditor({
       state: EditorState.create({ doc: value, extensions }),
       parent: host.current,
     });
-    view.current = editor;
+    viewRef.current = editor;
     if (autoFocus && !readOnly && !hidden) editor.focus();
     return () => {
       editor.destroy();
-      view.current = null;
+      viewRef.current = null;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- The value effect below syncs text without rebuilding CodeMirror and losing undo history.
   }, [readOnly]);
 
-  useEffect(() => {
-    const editor = view.current;
+  useLayoutEffect(() => {
+    const editor = viewRef.current;
     if (!editor || editor.state.doc.toString() === value || editor.composing) return;
     const selection = editor.state.selection.main;
     editor.dispatch({
@@ -137,7 +137,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   }, [value]);
 
   useEffect(() => {
-    if (!hidden) view.current?.requestMeasure();
+    if (!hidden) viewRef.current?.requestMeasure();
   }, [hidden]);
 
   useEffect(() => {
@@ -159,7 +159,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
   }, []);
 
   const format = (action: FormatAction | "undo" | "redo") => {
-    const editor = view.current;
+    const editor = viewRef.current;
     if (!editor || editor.composing || readOnly) return;
     if (action === "undo") undo(editor);
     else if (action === "redo") redo(editor);
@@ -192,7 +192,7 @@ export const MarkdownEditor = memo(function MarkdownEditor({
         className="codemirror-host"
         onKeyDownCapture={(event) => {
           // Let the IME confirm the text without also running CodeMirror's Enter keymap.
-          if (event.key === "Enter" && event.nativeEvent.isComposing) event.stopPropagation();
+          if (event.key === "Enter" && event.isComposing) event.stopPropagation();
         }}
       />
       {!readOnly && (
@@ -214,4 +214,4 @@ export const MarkdownEditor = memo(function MarkdownEditor({
       )}
     </div>
   );
-});
+}

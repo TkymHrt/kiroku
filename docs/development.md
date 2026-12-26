@@ -4,7 +4,7 @@
 
 ## 開発環境
 
-きろくはVoid、React、TypeScriptで構成し、Cloudflare WorkersとD1で動作します。Windowsでは各コマンドに `mise exec --` を付け、内部ツールも含めてプロジェクトで指定したNodeを使います。Node 24系でVoidのCLIを使うには24.22以降が必要です。Vite+はプロジェクトに含まれるので、グローバルへのインストールは不要です。
+きろくはVoid、Preact 11、TypeScriptで構成し、Cloudflare WorkersとD1で動作します。Windowsでは各コマンドに `mise exec --` を付け、内部ツールも含めてプロジェクトで指定したNodeを使います。Node 24系でVoidのCLIを使うには24.22以降が必要です。Vite+はプロジェクトに含まれるので、グローバルへのインストールは不要です。
 
 | 用途                              | ツールと設定                                                                                                            |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -34,6 +34,22 @@ mise exec -- bun run test:e2e
 ```
 
 Edgeで2080年と2081年の予約日付に架空のデータを作成し、削除します。画面幅を変えた試験はAndroid実機や本番のCloudflare Accessでの確認とは区別します。
+
+### 画面の性能比較
+
+[比較スクリプト](../scripts/compare-ui.mjs)は、2つの本番ビルドをEdgeで交互に開き、初回JavaScriptのサイズと操作時間を集計します。APIと静的ファイルはPlaywrightがすべてローカルで応答し、既存のサーバーやD1には接続しません。比較元を別のディレクトリでビルドし、静的ファイルのディレクトリを第1引数に渡します。
+
+```powershell
+$baseline = Join-Path $env:TEMP ("kiroku-react-" + (New-Guid))
+git archive 2c95fee --format=zip -o "$baseline.zip"
+Expand-Archive -LiteralPath "$baseline.zip" -DestinationPath $baseline
+mise exec -- bun install --cwd $baseline --frozen-lockfile
+mise exec -- bun run --cwd $baseline build
+mise exec -- bun run build
+mise exec -- node scripts/compare-ui.mjs "$baseline/.cloudflare/output/v1/workers/default/assets"
+```
+
+第2引数で比較先の静的ファイルのディレクトリ、第3引数で各版の計測回数を指定できます。既定は現在のビルドと20回です。[計測条件と結果](verification.md#preact版のローカル比較)を参照してください。
 
 ### ビルドとキャッシュ
 
