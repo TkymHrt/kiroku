@@ -15,6 +15,8 @@ export default defineConfig(({ mode }) => ({
   },
   lint: {
     plugins: ["typescript", "unicorn", "oxc", "react"],
+    jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+    rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     categories: { correctness: "error" },
     options: { typeAware: true, typeCheck: true },
   },
@@ -28,8 +30,14 @@ export default defineConfig(({ mode }) => ({
         command: "vp build",
         cache: {
           // Void regenerates these from source, void.config.ts and void.lock.json.
-          input: [{ auto: true }, "!.void/**", "!.void-wrangler.jsonc", "!.wrangler/**"],
-          output: ["dist/**"],
+          input: [
+            { auto: true },
+            "!.void/**",
+            "!.void-wrangler.jsonc",
+            "!.wrangler/**",
+            "!.cloudflare/**",
+          ],
+          output: [".cloudflare/output/**"],
         },
       },
     },

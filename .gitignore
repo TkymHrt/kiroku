@@ -1,6 +1,7 @@
 node_modules/
 .void/
 .wrangler/
+.cloudflare/
 .void-wrangler.jsonc
 dist/
 .env

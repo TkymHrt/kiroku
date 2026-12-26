@@ -13,6 +13,7 @@
 
 | 作業                           | 参照先                                                               |
 | ------------------------------ | -------------------------------------------------------------------- |
+| 初回起動・検証・依存関係の更新 | README.md、docs/development.md                                       |
 | 機能・範囲                     | docs/requirements.md                                                 |
 | API・同期・DB                  | docs/architecture.md、src/lib/types.ts、db/schema.ts、db/migrations/ |
 | UI・復旧導線                   | PRODUCT.md、DESIGN.md、docs/error-recovery.md                        |
@@ -21,14 +22,16 @@
 
 ## 開発と検証
 
-ツールはmise.toml、依存関係はbun.lockに従いBunを使う。開発・検証・buildはローカルVite+、型生成・DB・公開はVoid。Windowsでは内部ツール用Nodeも指定版を使い、コマンドに `mise exec --` を付ける。初回起動はREADME.md。
+Windowsでは内部ツールも含めて `mise.toml` のNode・Bun・Pythonを使う。初回は `mise install` の後に `mise exec -- bun install --frozen-lockfile` を実行する。以下のコマンドにも `mise exec --` を付ける。
 
-- `bun run check` はVoidの型生成、Vite+のLint・整形チェック・型、単体・Workers連携・build。`vp check` 単独は静的検査のみ。設定はvite.config.mtsへ集約し、Workers連携だけserver/vitest.workers.config.tsを使う。個別実行はpackage.jsonのscripts、整形適用は `bun run format`。
-- エージェントの反復ビルドは `bun run build` を使う。vite.config.mtsのcached-buildタスクでキャッシュを標準利用し、入力変更やキャッシュなしでは通常ビルドする。Void生成物を入力から除きdistだけを復元する。`check` 内のbuildも同じ。強制再ビルドが必要な場合だけ `bun run build:fresh` を使う。静的検査・単体・Workers連携は毎回実行し、deployのbuildはVoidに任せる。Vite+更新時はvite aliasと同梱vitestのoverrideを揃える。
-- E2Eは `bun run test:e2e` で別実行。既存127.0.0.1:5173を使い、2080年/2081年の予約日付を作成・削除する。実データのある環境では実行しない。Edgeのローカル試験をAndroid/本番Accessの実証にしない。
-- DB構造・復元変更時は `mise exec -- python scripts/backup_restore.py self-test --report test-results/local-backup-proof.json`。実D1試験は運用手順に従い、架空データの一時DBだけを使う。
+- 開発・検証・ビルドにはプロジェクト内のVite+を使う。設定は `vite.config.mts` に集約し、Workers連携だけ `server/vitest.workers.config.ts` を使う。テストのインポート元は `vite-plus/test` に統一する。
+- Vite+の更新には更新先のCLIで `vp migrate` を使う。`vp toolchain` で確認したcoreとVitestのバージョンに、`devDependencies` と `overrides` の `vite` エイリアスと `vitest` を揃える。Vite+本体の番号からcoreの番号を推測しない。
+- 変更後は `bun run check` でVoidの型生成、Lint・整形・型検査、単体・Workers連携テスト、ビルドを実行する。`vp check` 単独は静的検査のみ。整形の適用は `bun run format`、個別のコマンドは `package.json` を参照する。
+- 反復ビルドには `bun run build`、強制再ビルドが必要なときだけ `bun run build:fresh` を使う。`check` でもビルドだけをキャッシュし、静的検査とテストは毎回実行する。生成物を入力から除き、`.cloudflare/output/` だけを復元する。公開時のビルドはVoidに任せる。
+- E2Eは `bun run test:e2e` で別に実行する。`127.0.0.1:5173` の既存サーバーを再利用し、2080年と2081年の予約日付にデータを作成・削除する。実データのある環境では実行しない。Edgeのローカル試験をAndroid実機や本番Accessでの確認として扱わない。
+- DB構造・復元変更時は `python scripts/backup_restore.py self-test --report test-results/local-backup-proof.json`。実D1試験は運用手順に従い、架空データの一時DBだけを使う。
 - CIはPR/main pushでcheckとローカル復元を実行する。自動デプロイ・常設クラウド検証・有料化は対象外。
-- `.void/`・`.void-wrangler.jsonc`・`dist/` は生成物で直接編集しない。型生成はprepare/typecheck、設定とidentityはvoid.config.ts・void.lock.jsonで管理する。
+- `.void/`・`.void-wrangler.jsonc`・`.wrangler/`・`.cloudflare/`・`dist/` は生成物なので直接編集しない。型生成は `prepare` または `typecheck`、設定とリソースの識別子は `void.config.ts` と `void.lock.json` で管理する。開発用スキル本体はGitに含めない。
 
 ## 本文と運用の条件
 
@@ -38,4 +41,4 @@
 - 要約は本文と別管理し、原文を変更しない。MCPの取得上限・本人認証・全文取得後の条件付き保存を維持する。
 - 認証省略は開発モードのloopbackだけ。開発サーバーを外部公開しない。公開設定不足は拒否し、WorkerのJWT/本人照合を省略しない。実本文・認証情報をURL・ログ・診断コピー・Gitへ含めない。
 - Markdownソースを本文の正とし、プレビューから再生成しない。生HTMLを実行せず、外部画像を自動取得しない。
-- migrationはVoidで生成・レビューする。破壊的DB変更前はSQL退避し、復元試験で本番を上書きしない。DB復旧後は書込再開前にdatabase_epochを回転する。対象確認・退避・復旧は運用手順に従う。
+- migrationはVoidで生成し、SQLをレビューする。破壊的なDB変更の前にSQLバックアップを取得し、開発PCの暗号化ストレージに直近3世代を保管する。復元試験で本番を上書きしない。DB復旧後は書き込みを再開する前に `database_epoch` を回転する。対象の確認・退避・復旧は運用手順に従う。

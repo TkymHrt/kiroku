@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -21,6 +29,7 @@ import {
 } from "lucide-react";
 import { type DiarySyncEngine, type SaveStatus } from "../lib/sync";
 import { withNetworkDeadline } from "../lib/network";
+import { useUnsyncedWarning } from "../lib/use-unsynced-warning";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { MarkdownPreview } from "./MarkdownPreview";
 import {
@@ -118,12 +127,12 @@ function noteDate(value: string) {
 
 export function NotesWorkspace({
   engine,
-  newRequest,
+  ref,
   onEditingChange,
   onAuthenticate,
 }: {
   engine: DiarySyncEngine;
-  newRequest: number;
+  ref: Ref<() => void>;
   onEditingChange: (editing: boolean) => void;
   onAuthenticate: () => Promise<void>;
 }) {
@@ -132,7 +141,7 @@ export function NotesWorkspace({
   const [query, setQuery] = useState("");
   const [remote, setRemote] = useState<NoteSummary[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [content, setContent] = useState<NoteContent>(emptyNote);
@@ -156,9 +165,20 @@ export function NotesWorkspace({
   const openSequence = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
   const latestContent = useRef(content);
-  latestContent.current = content;
+  useLayoutEffect(() => {
+    latestContent.current = content;
+  }, [content]);
 
-  useEffect(() => engine.subscribe(() => setTick((value) => value + 1)), [engine]);
+  useEffect(
+    () =>
+      engine.subscribe(() => {
+        setTick((value) => value + 1);
+        if (!selected || opening) return;
+        const draft = engine.getDraft(selected);
+        if (draft) setContent(decodeNote(draft.body));
+      }),
+    [engine, selected, opening],
+  );
   useEffect(
     () => () => {
       // A background refresh may finish after this workspace has been closed.
@@ -170,11 +190,6 @@ export function NotesWorkspace({
     onEditingChange(selected !== null);
     return () => onEditingChange(false);
   }, [selected, onEditingChange]);
-  useEffect(() => {
-    if (!selected || opening) return;
-    const draft = engine.getDraft(selected);
-    if (draft) setContent(decodeNote(draft.body));
-  }, [selected, opening, tick, engine]);
   useEffect(() => {
     if (confirmation) dialog.current?.showModal();
   }, [confirmation]);
@@ -239,11 +254,16 @@ export function NotesWorkspace({
       }
     }
   }
-  useEffect(() => {
+  function filterNotes(nextScope: NoteScope, nextQuery: string) {
+    if (nextScope === scope && nextQuery === query) return;
+    setScope(nextScope);
+    setQuery(nextQuery);
     setRemote([]);
     setCursor(null);
     setLoading(true);
     setListError(false);
+  }
+  useEffect(() => {
     const timer = setTimeout(
       () => {
         void load();
@@ -318,10 +338,7 @@ export function NotesWorkspace({
       }
     }
   }
-  useEffect(() => {
-    if (newRequest) void work(() => open(crypto.randomUUID(), true));
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- A new request is an explicit creation gesture from the application chrome.
-  }, [newRequest]);
+  useImperativeHandle(ref, () => () => void work(() => open(crypto.randomUUID(), true)));
 
   const items = useMemo(() => {
     if (selected) return [];
@@ -364,6 +381,7 @@ export function NotesWorkspace({
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- The engine is an external mutable store; tick invalidates its snapshot.
   }, [remote, tick, engine, scope, query, selected]);
   const draft = selected ? engine.getDraft(selected) : undefined;
+  const ageWarning = useUnsyncedWarning(draft?.unsyncedSince);
   const deleted = !!draft?.diary?.deletedAt;
   const problem = draft?.problem;
   const conflict = problem?.kind === "conflict" || problem?.kind === "recovery";
@@ -479,17 +497,21 @@ export function NotesWorkspace({
                 placeholder="タイトル・本文を検索"
                 value={query}
                 maxLength={100}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => filterNotes(scope, event.target.value)}
               />
               {query && (
-                <button aria-label="検索をクリア" onClick={() => setQuery("")}>
+                <button aria-label="検索をクリア" onClick={() => filterNotes(scope, "")}>
                   <X size={16} />
                 </button>
               )}
             </label>
             <div className="notes-scope" aria-label="メモの表示範囲">
               {(["active", "archived", "trash"] as const).map((value) => (
-                <button key={value} aria-pressed={scope === value} onClick={() => setScope(value)}>
+                <button
+                  key={value}
+                  aria-pressed={scope === value}
+                  onClick={() => filterNotes(value, query)}
+                >
                   {value === "active" ? "メモ" : value === "archived" ? "しまったメモ" : "ゴミ箱"}
                 </button>
               ))}
@@ -679,12 +701,9 @@ export function NotesWorkspace({
                     </a>
                   )}
                 </div>
-                {draft?.unsyncedSince &&
-                  Date.now() - Date.parse(draft.unsyncedSince) >= 86_400_000 && (
-                    <p>
-                      未同期の状態が続いています。コピーやMarkdown保存で手元にも残してください。
-                    </p>
-                  )}
+                {ageWarning && (
+                  <p>未同期の状態が続いています。コピーやMarkdown保存で手元にも残してください。</p>
+                )}
               </div>
             </div>
           )}
@@ -713,26 +732,24 @@ export function NotesWorkspace({
               </div>
             </div>
           )}
-          {!problem &&
-            draft?.unsyncedSince &&
-            Date.now() - Date.parse(draft.unsyncedSince) >= 86_400_000 && (
-              <div className="banner" role="status">
-                <CloudOff size={19} />
-                <div>
-                  未同期の状態が続いています。手元にもメモを退避してください。
-                  <div className="banner-actions">
-                    {backups}
-                    <button
-                      className="button"
-                      disabled={busy}
-                      onClick={() => void work(() => engine.retry(selected))}
-                    >
-                      同期を再試行
-                    </button>
-                  </div>
+          {!problem && ageWarning && (
+            <div className="banner" role="status">
+              <CloudOff size={19} />
+              <div>
+                未同期の状態が続いています。手元にもメモを退避してください。
+                <div className="banner-actions">
+                  {backups}
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => void work(() => engine.retry(selected))}
+                  >
+                    同期を再試行
+                  </button>
                 </div>
               </div>
-            )}
+            </div>
+          )}
           {conflict && (
             <div className="note-conflict">
               <div className="conflict-columns">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   Check,
@@ -38,6 +38,7 @@ import {
 import { DiarySyncEngine, type SaveStatus } from "./lib/sync";
 import { createNoteSyncEngine } from "./lib/note-sync";
 import { NotesWorkspace } from "./components/NotesWorkspace";
+import { useUnsyncedWarning } from "./lib/use-unsynced-warning";
 import { withNetworkDeadline } from "./lib/network";
 import {
   bodyBytes,
@@ -162,15 +163,11 @@ function Modal({
 }
 
 export default function App() {
-  const engineRef = useRef<DiarySyncEngine | null>(null);
-  if (!engineRef.current) engineRef.current = new DiarySyncEngine();
-  const engine = engineRef.current;
-  const notesRef = useRef<DiarySyncEngine | null>(null);
-  if (!notesRef.current) notesRef.current = createNoteSyncEngine();
-  const notesEngine = notesRef.current;
+  const [engine] = useState(() => new DiarySyncEngine());
+  const [notesEngine] = useState(() => createNoteSyncEngine());
   const [noteEditing, setNoteEditing] = useState(false);
-  const [newNoteRequest, setNewNoteRequest] = useState(0);
-  const [tick, setTick] = useState(0);
+  const createNote = useRef<(() => void) | null>(null);
+  const [, setTick] = useState(0);
   const [session, setSession] = useState<"loading" | "ready" | "locked" | "error">("loading");
   const [email, setEmail] = useState("");
   const [page, setPage] = useState<Page>("list");
@@ -208,7 +205,9 @@ export default function App() {
   const activeDate = useRef<string | null>(null);
   const localFailure = useRef(false);
   const sessionRef = useRef(session);
-  sessionRef.current = session;
+  useLayoutEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
   const sessionChannel = useRef<BroadcastChannel | null>(null);
   const authSequence = useRef(0);
   const authController = useRef<AbortController | null>(null);
@@ -394,7 +393,13 @@ export default function App() {
   }
 
   useEffect(() => {
-    const unsubscribe = engine.subscribe(() => setTick((value) => value + 1));
+    const unsubscribe = engine.subscribe(() => {
+      setTick((value) => value + 1);
+      const target = activeDate.current;
+      if (!target || localFailure.current) return;
+      const draft = engine.getDraft(target);
+      if (draft) setBody(draft.body);
+    });
     const unsubscribeNotes = notesEngine.subscribe(() => setTick((value) => value + 1));
     void authenticate();
     if (typeof BroadcastChannel !== "undefined") {
@@ -436,12 +441,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (page === "diary" && !localFailure.current && !opening) {
-      const draft = engine.getDraft(date);
-      if (draft) setBody(draft.body);
-    }
-  }, [engine, tick, date, page, opening]);
-  useEffect(() => {
     if (!toast) return;
     const timeout = setTimeout(() => setToast(""), 3500);
     return () => clearTimeout(timeout);
@@ -478,7 +477,6 @@ export default function App() {
     setRefreshing(false);
     activeDate.current = null;
     setPage(target);
-    if (target === "notes") setNewNoteRequest(0);
     setMerge(null);
     setNotice("");
     setIssue(null);
@@ -561,8 +559,7 @@ export default function App() {
     notesEngine.getDrafts().filter((draft) => draft.dirty || draft.pending).length;
   const byteCount = bodyBytes(body);
   const conflict = current?.problem && ["conflict", "recovery"].includes(current.problem.kind);
-  const ageWarning =
-    !!current?.unsyncedSince && Date.now() - Date.parse(current.unsyncedSince) >= 86_400_000;
+  const ageWarning = useUnsyncedWarning(current?.unsyncedSince);
 
   function mergedList(trash: boolean): DiarySummary[] {
     const result = new Map((trash ? trashItems : items).map((item) => [item.date, item]));
@@ -799,7 +796,6 @@ export default function App() {
     ? {
         error: describeError(new AppRequestError(401, "AUTH_REQUIRED"), "session"),
         operation: "session" as const,
-        retry: resumeAfterLogin,
       }
     : null;
   const globalIssue = issue ?? authIssue;
@@ -814,18 +810,24 @@ export default function App() {
   };
   function renderIssue(display: DisplayIssue, sessionScreen = false) {
     const authentication = display.error.recovery === "auth";
-    const retry = authentication && !sessionScreen ? resumeAfterLogin : display.retry;
-    const retryAction = retry
-      ? async () => {
+    const canRetry = (authentication && !sessionScreen) || !!display.retry;
+    function retryIssue() {
+      const retry = authentication && !sessionScreen ? resumeAfterLogin : display.retry;
+      if (!retry) return;
+      void work(
+        async () => {
           await retry();
           setIssue((previous) => (previous === display ? null : previous));
-        }
-      : undefined;
+        },
+        display.operation,
+        retry,
+      );
+    }
     return (
       <ErrorNotice
         issue={display.error}
         busy={busy}
-        retry={retryAction ? () => void work(retryAction, display.operation, retry) : undefined}
+        retry={canRetry ? retryIssue : undefined}
         retryLabel={
           authentication
             ? sessionScreen
@@ -871,7 +873,6 @@ export default function App() {
         </div>
       </Modal>
     ) : null;
-  let lastMonth = "";
 
   if (session !== "ready")
     return (
@@ -901,7 +902,7 @@ export default function App() {
                 </div>
               </>
             )}
-            {(unsynced.length > 0 || localFailure.current) && (
+            {(unsynced.length > 0 || localError) && (
               <p className="warning-text">
                 未同期の本文があります。ブラウザのデータを消さないでください。
               </p>
@@ -935,7 +936,7 @@ export default function App() {
           onClick={() =>
             page === "notes"
               ? void canLeave().then((allowed) => {
-                  if (allowed) setNewNoteRequest((value) => value + 1);
+                  if (allowed) createNote.current?.();
                 })
               : void openDiary(tokyoToday())
           }
@@ -1027,7 +1028,7 @@ export default function App() {
           {page === "notes" && (
             <NotesWorkspace
               engine={notesEngine}
-              newRequest={newNoteRequest}
+              ref={createNote}
               onEditingChange={setNoteEditing}
               onAuthenticate={resumeAfterLogin}
             />
@@ -1090,10 +1091,9 @@ export default function App() {
                 </div>
               )}
               <div className="diary-list" aria-busy={loading}>
-                {list.map((item) => {
+                {list.map((item, index) => {
                   const month = item.date.slice(0, 7);
-                  const heading = month !== lastMonth;
-                  lastMonth = month;
+                  const heading = month !== list[index - 1]?.date.slice(0, 7);
                   const draft = engine.getDraft(item.date);
                   return (
                     <div key={item.date}>

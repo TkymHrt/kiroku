@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { createD1TestWorker } from "./test-worker";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -25,12 +26,7 @@ describe("MCP and independent summary persistence on D1", () => {
   let epoch: string;
   const date = "2026-10-19";
   beforeAll(async () => {
-    runtime = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("test"); } }',
-      compatibilityDate: "2026-02-24",
-      d1Databases: { DB: "mcp-tests" },
-    });
+    runtime = createD1TestWorker("mcp-tests");
     db = (await runtime.getD1Database("DB")) as unknown as D1Database;
     const directory = new URL("../db/migrations/", import.meta.url);
     for (const name of readdirSync(directory)

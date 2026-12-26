@@ -187,7 +187,14 @@ export function MarkdownEditor({
   ] as const;
   return (
     <div className="source-editor" hidden={hidden}>
-      <div ref={host} className="codemirror-host" />
+      <div
+        ref={host}
+        className="codemirror-host"
+        onKeyDownCapture={(event) => {
+          // Let the IME confirm the text without also running CodeMirror's Enter keymap.
+          if (event.key === "Enter" && event.nativeEvent.isComposing) event.stopPropagation();
+        }}
+      />
       {!readOnly && (
         <div className="format-toolbar" role="toolbar" aria-label="Markdown入力補助">
           {actions.map(([action, label, Icon]) => (

@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { createD1TestWorker } from "./test-worker";
 import { IDBFactory } from "fake-indexeddb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
@@ -25,12 +26,7 @@ describe("independent notes and durable mutations", () => {
   let db: D1Database;
   let epoch: string;
   beforeAll(async () => {
-    runtime = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("test"); } }',
-      compatibilityDate: "2026-02-24",
-      d1Databases: { DB: "note-tests" },
-    });
+    runtime = createD1TestWorker("note-tests");
     db = (await runtime.getD1Database("DB")) as unknown as D1Database;
     const directory = new URL("../db/migrations/", import.meta.url);
     for (const name of readdirSync(directory)

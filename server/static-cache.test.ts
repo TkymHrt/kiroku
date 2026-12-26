@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { Miniflare } from "miniflare";
+import { createTestWorker } from "./test-worker";
 import { describe, expect, it } from "vite-plus/test";
 import { staticCacheHeaders } from "../build/static-cache";
 
@@ -82,17 +82,13 @@ describe("build-specific static cache allowlist", () => {
         staticCacheHeaders(defaults, { entry: { file: js, css: [css] } }, new Set([js, css])),
       ),
     ]);
-    const runtime = new Miniflare({
-      modules: true,
-      compatibilityDate: "2026-02-24",
-      script: "export default { fetch(request, env) { return env.ASSETS.fetch(request); } }",
-      assets: {
-        directory,
-        binding: "ASSETS",
-        routerConfig: { invoke_user_worker_ahead_of_assets: true, has_user_worker: true },
-        assetConfig: { not_found_handling: "none" },
+    const runtime = createTestWorker(
+      "export default { fetch(request, env) { return env.ASSETS.fetch(request); } }",
+      {
+        env: { ASSETS: { type: "assets" } },
+        assets: { directory, runWorkerFirst: true, hasUserWorker: true, notFoundHandling: "none" },
       },
-    });
+    );
     try {
       for (const path of [js, css]) {
         const response = await runtime.dispatchFetch(`https://static-cache.test/${path}`);

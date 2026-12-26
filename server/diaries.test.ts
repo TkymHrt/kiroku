@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { Miniflare } from "miniflare";
+import type { Miniflare } from "miniflare";
+import { createD1TestWorker } from "./test-worker";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Diary, MutationRequest } from "../src/lib/types";
 import {
@@ -20,12 +21,7 @@ describe("D1 diary persistence and durable mutations", () => {
   const date = "2026-10-18";
 
   beforeAll(async () => {
-    runtime = new Miniflare({
-      modules: true,
-      script: 'export default { fetch() { return new Response("test"); } }',
-      compatibilityDate: "2026-02-24",
-      d1Databases: { DB: "diary-tests" },
-    });
+    runtime = createD1TestWorker("diary-tests");
     db = (await runtime.getD1Database("DB")) as unknown as D1Database;
     const directory = new URL("../db/migrations/", import.meta.url);
     for (const name of readdirSync(directory)

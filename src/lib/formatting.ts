@@ -13,7 +13,7 @@ export interface FormatEdit {
 
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
 
-/** Leave IME event handling to CodeMirror, including Android's synthesized Enter events. */
+/** The editor filters IME confirmation before dispatching Enter to this command. */
 export const continueNumberedList: StateCommand = (target) => {
   if (target.state.readOnly) return false;
   for (const range of target.state.selection.ranges) {
