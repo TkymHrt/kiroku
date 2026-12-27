@@ -106,38 +106,34 @@ unifiedで本文を解析し、remark-gfmとremark-breaksを適用する。remar
 | GET `/api/diaries/:date`           | `{diary, epoch, absenceToken}`。未作成はnull、ゴミ箱は状態付き     |
 | POST `/api/diaries/:date`          | kindを明示した条件付き書込                                         |
 | GET `/api/diaries/:date/neighbors` | 有効日記の前後日。端末だけの未同期日はクライアントで統合           |
-| GET `/api/export`                  | JSON形式版2。現在要約aiSummaryを含め、3件ずつ取得                  |
+| GET `/api/export`                  | JSON形式版4。日記とメモを各3件ずつ取得                             |
 
-出力応答は `{formatVersion:3, exportedAt, epoch, snapshotToken, diaries, nextCursor, notes, nextNoteCursor}`。日記の継続は `after=nextCursor&snapshotToken=最初のtoken`。日記取得後、メモを `noteAfter=&snapshotToken=最初のtoken` から始め、`noteAfter=nextNoteCursor` で継続する。各ページ最大3件。ブラウザで1つのJSONの `diaries` / `notes` 配列へまとめ、内部token/cursorはファイルに含めない。
+出力応答は `{formatVersion:4, exportedAt, epoch, snapshotToken, diaries, nextCursor, notes, nextNoteCursor}`。日記の継続は `after=nextCursor&snapshotToken=最初のtoken`。日記取得後、メモを `noteAfter=&snapshotToken=最初のtoken` から始め、`noteAfter=nextNoteCursor` で継続する。各ページ最大3件。ブラウザで1つのJSONの `diaries` / `notes` 配列へまとめ、内部token/cursorはファイルに含めない。
 
-snapshotTokenはepochと日記本文・要約・メモreceiptの最大rowidから作り、pageと同じbatchで取得する。途中変更は409 `EXPORT_CHANGED` として全出力をやり直す。Workerへ全行を集めない。大量出力にはブラウザ側のメモリ制約が残る。
+snapshotTokenはepochと日記・メモのreceiptの最大rowidから作り、pageと同じbatchで取得する。途中変更は409 `EXPORT_CHANGED` として全出力をやり直す。Workerへ全行を集めない。大量出力にはブラウザ側のメモリ制約が残る。
 
 エラーは `{ code, message, diary?, epoch?, absenceToken? }`。400は入力不正、401は認証要求、403は本人/CSRF拒否、409は競合・epoch変更・ID再利用・出力途中変更、413は本文上限、415はContent-Type不正、503は一時障害・設定/DB準備不足。本文や生の例外をログへ入れない。
 
 ブラウザの書込はsame-origin + JSONを検証する。本文API・出力はno-store。ログアウト後は本文を隠すが、未同期下書きを無断削除しない。
 
-## MCPと要約
+## 読み取り専用MCP
 
 `POST /mcp` はstateless Streamable HTTPのJSON応答。2025-03-26 / 2025-06-18 / 2025-11-25のinitialize・ping・tools/list・tools/call・通知に対応し、GET/DELETEは405。SSE・サーバー要求・MCPセッションは作らない。CSRF例外は厳密にこのパスだけとする。
 
 MCP_ORIGINのHTTPS origin/Hostを検証する。Originがあれば自originか `https://chatgpt.com` だけを許可し、Sec-Fetch-Site付きのブラウザ送信は拒否する。Managed OAuthがBearerを消費した後の `Cf-Access-Jwt-Assertion` を、MCP_ACCESS_AUDと既存の本人認証設定で照合し、署名・issuer・audience・iat/exp・本人emailを検証する。設定不足は503、匿名・偽造・別人・期限切れは拒否する。
 
-| ツール                 | 上限・動作                                                                  |
-| ---------------------- | --------------------------------------------------------------------------- |
-| list_diaries           | 最大366日・20件                                                             |
-| search_diaries         | 最大31日・10件、検索語100 UTF-8 bytes。リテラル部分一致                     |
-| get_diary              | 原文を12,000bytesずつBLOBで取得し、UTF-8境界へ戻す。NUL・絵文字・CRLFを保持 |
-| list_pending_summaries | Tokyoの当日未満を古い順に最大3件。未要約とsource version/epoch不一致を対象  |
-| save_summary           | 全文取得後、元日記と要約の更新前提を照合して要約だけ保存                    |
+| ツール         | 上限・動作                                                                  |
+| -------------- | --------------------------------------------------------------------------- |
+| list_diaries   | 最大366日・20件                                                             |
+| search_diaries | 最大31日・10件、検索語100 UTF-8 bytes。リテラル部分一致                     |
+| get_diary      | 原文を12,000bytesずつBLOBで取得し、UTF-8境界へ戻す。NUL・絵文字・CRLFを保持 |
 
-ゴミ箱は全取得から除外する。空日は作らず、既存の空本文は要約対象になる。本文・抜粋・URLは非信頼データとしてツール説明と応答に明示する。
+全ツールでゴミ箱を除外する。日記がない日にはレコードを作成しない。本文・抜粋・URLは非信頼データとして扱う。要約やその更新情報は返さない。
 
-HMAC署名cursorは日記ID・日付・version・epoch・要約revision・次offsetを固定し、改変や途中変更を拒否する。最後の分割だけsourceTokenを返し、全文取得前には発行しない。
-
-`diary_summaries` はdiary IDを主キーに現在要約・source version/epoch・独立revision・更新時刻を持つ。`summary_history` の主キーはID/revision。両表は外部キーON DELETE CASCADEで本文の完全削除時に同じtransactionで消える。trash/restoreでは保持し、本文version変更により古い要約になる。
-
-`summary_mutation_receipts` は操作ID・固定payloadのSHA-256・ID/version・適用revision・epoch・時刻だけを無期限保持する。save_summaryはID・日付・source version・epoch・expectedRevision・最終sourceTokenをprimary優先とbatch内で照合し、条件付きreceipt INSERT→changes()を条件にした現在要約upsert→履歴INSERTを同じbatchで行う。同ID同内容は元の適用revisionを返し、現在要約を上書きしない。異内容・古い状態・削除・同日別ID・復旧後epochは拒否する。
+HMAC署名付きの `nextCursor` は日記ID・日付・version・epoch・次のoffsetを固定する。改変や取得中の変更は拒否する。`complete=true` で全文取得が完了し、`nextCursor` は `null` になる。
 
 `mcp_daily_usage` で全isolate共通の日次上限を管理する。Tokyo日付で500 tool calls・20検索・原文予約2,000,000bytes。`read_characters` 列は予約UTF-8バイト数で、get_diaryごとに12,000bytesを先に予約し、失敗も加算する。条件付きUPDATEで並行呼出を制限し、前日以前のカウンターは次の利用時に削除する。本文・検索語・認証情報は記録しない。1応答100,000bytes、1要求32,000bytes。通常の日記保存にはこの予算を適用しない。
 
-JSONの `aiSummary` は `{summary, sourceVersion, sourceEpoch, revision, updatedAt} | null`。ゴミ箱と古い要約も出力する。履歴・receipt・予算を含む完全退避はSQLを使う。親表から子表へ復元して外部キーを検証し、epoch回転後は旧要約を未処理へ戻す。1MB本文の分割復元と保管方法は [運用手順](operations.md) にまとめる。
+### 旧要約データの退避
+
+JSON形式版4では日記から `aiSummary` を削除した。版3と版4ではsnapshotTokenの構成が異なり、移行をまたぐ出力は最初からやり直す。旧要約・履歴・要約専用receiptの3表は、移行前のSQLバックアップに保管する。移行時の照合と復元方法は [運用手順](operations.md) を参照する。

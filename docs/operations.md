@@ -1,6 +1,6 @@
 # 開発・公開・復旧手順
 
-公開先は [きろく](https://kiroku.tkymhrt.dpdns.org/)。公開履歴は [deployment.md](deployment.md)、受入状況は [verification.md](verification.md)、MCPの認証・日次処理は [mcp-operations.md](mcp-operations.md) を参照する。
+公開先は [きろく](https://kiroku.tkymhrt.dpdns.org/)。公開履歴は [deployment.md](deployment.md)、受入状況は [verification.md](verification.md)、MCPの認証・取得上限は [mcp-operations.md](mcp-operations.md) を参照する。
 
 ## ローカル開発
 
@@ -80,7 +80,13 @@ mise exec -- python scripts/backup_restore.py verify-sql --sql 'X:/Encrypted/Kir
 
 remote-exportは空SQLiteへの読戻しとライブD1の全表digest比較を行い、隣にmanifestを保存する。本文3件、receipt等100件ずつ照合し、途中の書込やepoch変更は失敗とする。新しい世代で再取得し、SQLとmanifestの検査成功後に本人が最古世代を手動削除する。
 
-SQL入力は自分の信頼するバックアップだけに限定する。取得元との一致は実D1での復旧成功を意味しない。JSON形式版2は現在要約を含むが、履歴・receipt・epochを含むDB退避の代用にはならない。
+SQL入力は自分の信頼するバックアップだけに限定する。取得元との一致は実D1での復旧成功を意味しない。JSON形式版4は日記とメモの出力用で、receiptを含むDB退避にはSQLを使う。
+
+### 旧要約の廃止とバックアップ
+
+`20261227151720_messy_paper_doll.sql` は `diary_summaries`、`summary_history`、`summary_mutation_receipts` だけを削除する。適用前に旧要約への依存を外したWorkerを `--skip-migrations` で先に公開し、MCPを一時停止する。SQLを暗号化して保存し、復号したSQLを空のローカルSQLiteに復元して全表を本番と照合する。削除SQLをその復元先で予行し、対象外の表の一致を確認してから本番へ適用する。適用後に残る全アプリ表と外部キーを確認し、MCPを再開する。DBを巻き戻さない移行ではepochを維持する。
+
+移行前のSQLと、日付付きの旧要約・全履歴を収めた別ファイルは開発PCの `%LOCALAPPDATA%\Kiroku\Backups` 配下でWindows DPAPI（CurrentUser）により暗号化して保管する。同じPCの同じWindowsユーザーで復号する。復号先には暗号化された非共有領域の新しいファイルを指定する。旧SQLを復元するときはこのmigrationの再適用前に要約の退避を確認する。
 
 ## 1MBと復元経路
 
@@ -118,6 +124,6 @@ mise exec -- python scripts/backup_restore.py restore-empty-d1 --sql 'X:/Encrypt
 
 ## 無料枠の確認
 
-D1 Freeは1DB 500MB、最大10DB、account全体5GB、Time Travel7日。本文だけでなく永久receipt・要約履歴・indexも増える。Workers/D1の利用量を管理画面で確認し、自動課金やPaidを有効にしない。
+D1 Freeは1DB 500MB、最大10DB、account全体5GB、Time Travel7日。本文・永久receipt・indexを含めた容量を確認する。Workers/D1の利用量を管理画面で確認し、自動課金やPaidを有効にしない。
 
 MCPは250MB到達、または半年以内に500MBへ達する見込みを移行検討の目安にする。初回CPU超過を含む実測と未合格項目は [MCP検証](mcp-verification.md) を参照する。

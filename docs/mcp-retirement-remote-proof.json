@@ -1,0 +1,89 @@
+{
+  "checkedAt": "2026-12-27T15:17:51.193034Z",
+  "kind": "real-temporary-cloudflare-d1",
+  "passed": true,
+  "temporaryDatabases": [
+    {
+      "id": "59d5acdc-b212-494e-bc7d-b9a843c23d61",
+      "name": "kiroku-restore-check-ac0fdb9d14f7-source"
+    },
+    {
+      "id": "6df1c5ce-0e84-473a-9568-2c1d1be33732",
+      "name": "kiroku-restore-check-cbea6d9f92c1-target"
+    }
+  ],
+  "cleanup": [
+    {
+      "id": "6df1c5ce-0e84-473a-9568-2c1d1be33732",
+      "deleted": true
+    },
+    {
+      "id": "59d5acdc-b212-494e-bc7d-b9a843c23d61",
+      "deleted": true
+    }
+  ],
+  "sqlExportImportMatched": true,
+  "chunkedParameterizedTransferMatched": true,
+  "epochRotated": true,
+  "metadataTablesMatched": [
+    "app_meta",
+    "mutation_receipts",
+    "note_mutation_receipts",
+    "mcp_daily_usage"
+  ],
+  "tablesMatched": [
+    "app_meta",
+    "diaries",
+    "mcp_daily_usage",
+    "mutation_receipts",
+    "note_mutation_receipts",
+    "notes"
+  ],
+  "foreignKeysChecked": true,
+  "indexesRestored": [
+    "diaries_deleted_date_idx",
+    "diaries_diary_date_unique",
+    "mutation_receipts_date_idx",
+    "note_receipts_note_idx",
+    "notes_list_idx"
+  ],
+  "bodies": [
+    {
+      "kind": "diaries",
+      "id": "fixture-empty",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "kind": "diaries",
+      "id": "fixture-near-limit",
+      "bytes": 1000000,
+      "sha256": "99a15c27b48f3bef97cb30255c21bbe99cfaec539120746adaa3e62a1cfc7a95"
+    },
+    {
+      "kind": "diaries",
+      "id": "fixture-trash",
+      "bytes": 22,
+      "sha256": "659640e697f08af98c1eeed94cd48a936ea2c613ac0ecf7a90755a94f92e6e25"
+    },
+    {
+      "kind": "notes",
+      "id": "fixture-note-archive",
+      "bytes": 29,
+      "sha256": "bae85337c39d143c62d623c883cf98c51df9228f8901aa35f041c01cd4d261fd"
+    },
+    {
+      "kind": "notes",
+      "id": "fixture-note-limit",
+      "bytes": 1000000,
+      "sha256": "99a15c27b48f3bef97cb30255c21bbe99cfaec539120746adaa3e62a1cfc7a95"
+    },
+    {
+      "kind": "notes",
+      "id": "fixture-note-trash",
+      "bytes": 13,
+      "sha256": "9bb154b38bba3c1401ada9aa209bc2ba38f1686ca593d99e9a67e794aed98460"
+    }
+  ],
+  "sqlBackupBytes": 2129505
+}

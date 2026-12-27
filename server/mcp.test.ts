@@ -5,21 +5,18 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Diary, MutationRequest } from "../src/lib/types";
-import { getDiary, getExportPage, mutateDiary } from "./diaries";
+import { mutateDiary } from "./diaries";
 import { handleMcp } from "./mcp";
 import {
   chargeMcp,
   getMcpDiary,
   listMcpDiaries,
-  listPendingSummaries,
   MCP_LIMITS,
-  saveSummary,
   searchMcpDiaries,
   type McpContext,
-  type SaveSummaryInput,
 } from "./mcp-service";
 
-describe("MCP and independent summary persistence on D1", () => {
+describe("Read-only diary MCP on D1", () => {
   let runtime: Miniflare;
   let db: D1Database;
   let context: McpContext;
@@ -46,7 +43,6 @@ describe("MCP and independent summary persistence on D1", () => {
     await db.batch([
       db.prepare("DELETE FROM diaries"),
       db.prepare("DELETE FROM mutation_receipts"),
-      db.prepare("DELETE FROM summary_mutation_receipts"),
       db.prepare("DELETE FROM mcp_daily_usage"),
       db.prepare("UPDATE app_meta SET value = ? WHERE key = 'database_epoch'").bind(epoch),
     ]);
@@ -78,19 +74,6 @@ describe("MCP and independent summary persistence on D1", () => {
       ...(kind === "update" ? { body } : {}),
     });
   }
-  async function summary(day = date): Promise<SaveSummaryInput> {
-    const source = await getMcpDiary(context, { date: day });
-    return {
-      mutationId: crypto.randomUUID(),
-      date: day,
-      diaryId: source.id,
-      sourceVersion: source.version,
-      epoch: source.epoch,
-      expectedRevision: source.summaryRevision,
-      sourceToken: source.sourceToken!,
-      summary: "公園で散歩した。",
-    };
-  }
   async function count(table: string) {
     return (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
   }
@@ -113,7 +96,7 @@ describe("MCP and independent summary persistence on D1", () => {
     await change(deleted, "trash");
     const list = await listMcpDiaries(context, { from: "2026-10-01", to: "2026-10-31", limit: 1 });
     expect(list.items).toHaveLength(1);
-    expect(list.items[0]).toMatchObject({ date, summaryStatus: "missing", summaryRevision: 0 });
+    expect(list.items[0].date).toBe(date);
     expect(list.items[0]).not.toHaveProperty("body");
     expect(
       (await searchMcpDiaries(context, { query: "散歩", from: "2026-10-01", to: "2026-10-31" }))
@@ -159,7 +142,7 @@ describe("MCP and independent summary persistence on D1", () => {
     await create(body);
     let page = await getMcpDiary(context, { date });
     expect(page.complete).toBe(false);
-    expect(page.sourceToken).toBeNull();
+    expect(page).not.toHaveProperty("sourceToken");
     let actual = page.body;
     let calls = 1;
     while (page.nextCursor) {
@@ -171,7 +154,7 @@ describe("MCP and independent summary persistence on D1", () => {
     expect(actual).toBe(body);
     expect(calls).toBeLessThanOrEqual(85);
     expect(page.complete).toBe(true);
-    expect(page.sourceToken).toBeTruthy();
+    expect(page).not.toHaveProperty("sourceToken");
   });
 
   it("rejects tampered cursors, skipped offsets and changes during a multi-part read", async () => {
@@ -192,181 +175,45 @@ describe("MCP and independent summary persistence on D1", () => {
     });
   });
 
-  it("requires a complete read token and preserves the source version on summary save", async () => {
-    const diary = await create();
-    const input = await summary();
-    await expect(saveSummary(context, { ...input, sourceToken: "invalid" })).rejects.toMatchObject({
-      code: "INVALID_TOKEN",
-    });
-    expect((await saveSummary(context, input)).appliedRevision).toBe(1);
-    expect(await getDiary(db, date)).toEqual(diary);
-    expect((await getMcpDiary(context, { date })).summaryStatus).toBe("current");
-    expect(await count("summary_history")).toBe(1);
-    expect(await count("summary_mutation_receipts")).toBe(1);
-  });
-
-  it("deduplicates concurrent identical operations and rejects changed payloads", async () => {
-    await create();
-    const input = await summary();
-    const results = await Promise.all([saveSummary(context, input), saveSummary(context, input)]);
-    expect(results.filter((item) => item.replayed)).toHaveLength(1);
-    expect(await count("summary_history")).toBe(1);
-    await expect(saveSummary(context, { ...input, summary: "別の要約" })).rejects.toMatchObject({
-      code: "MUTATION_ID_REUSED",
-    });
-    const later = await summary();
-    await saveSummary(context, later);
-    expect((await saveSummary(context, input)).appliedRevision).toBe(1);
-    expect((await getMcpDiary(context, { date })).summaryRevision).toBe(2);
-  });
-
-  it("allows only one of two concurrent revisions and keeps history", async () => {
-    await create();
-    const input = await summary();
-    const results = await Promise.allSettled([
-      saveSummary(context, input),
-      saveSummary(context, {
-        ...input,
-        mutationId: crypto.randomUUID(),
-        summary: "もう一つの要約",
-      }),
-    ]);
-    expect(results.filter((item) => item.status === "fulfilled")).toHaveLength(1);
-    expect(await count("summary_mutation_receipts")).toBe(1);
-    expect(await count("summary_history")).toBe(1);
-    await expect(
-      saveSummary(context, { ...input, mutationId: crypto.randomUUID() }),
-    ).rejects.toMatchObject({ code: "SUMMARY_CONFLICT" });
-  });
-
-  it("rolls back receipt and current summary if history persistence fails", async () => {
-    await create();
-    const input = await summary();
-    const failing: McpContext = {
-      ...context,
-      db: {
-        prepare: (sql) =>
-          db.prepare(
-            sql.startsWith("INSERT INTO summary_history")
-              ? sql.replace("SELECT ?, ?, ?, ?, ?, ?", "SELECT ?, ?, ?, ?, substr(?, 1, 0), ?")
-              : sql,
-          ),
-        batch: db.batch.bind(db),
-      },
-    };
-    await expect(saveSummary(failing, input)).rejects.toThrow();
-    expect(await count("summary_mutation_receipts")).toBe(0);
-    expect(await count("diary_summaries")).toBe(0);
-    expect(await count("summary_history")).toBe(0);
-    context.now = new Date("2026-10-21T15:15:00Z");
-    expect((await listPendingSummaries(context, {})).items[0].date).toBe(date);
-    await saveSummary(context, input);
-    expect(await count("summary_mutation_receipts")).toBe(1);
-  });
-
-  it("rejects source changes and picks up appended diaries the next day", async () => {
-    const diary = await create();
-    const old = await summary();
-    const updated = (await change(diary, "update")).diary!;
-    await expect(saveSummary(context, old)).rejects.toMatchObject({ code: "SUMMARY_CONFLICT" });
-    await saveSummary(context, await summary());
-    expect((await listPendingSummaries(context, {})).items).toEqual([]);
-    await change(updated, "update", "さらに追記");
-    expect((await listPendingSummaries(context, {})).items[0].summaryStatus).toBe("stale");
-  });
-
-  it("rejects trash, purge and same-date recreation; purge removes summary text but retains receipts", async () => {
-    const diary = await create();
-    await saveSummary(context, await summary());
-    const old = await summary();
-    const trash = (await change(diary, "trash")).diary!;
-    await expect(saveSummary(context, old)).rejects.toMatchObject({ code: "SUMMARY_CONFLICT" });
-    expect((await listPendingSummaries(context, {})).items).toEqual([]);
-    await change(trash, "purge");
-    expect(await count("summary_history")).toBe(0);
-    expect(await count("diary_summaries")).toBe(0);
-    expect(await count("summary_mutation_receipts")).toBe(1);
-    const absence = await db
-      .prepare("SELECT mutation_id FROM mutation_receipts ORDER BY rowid DESC LIMIT 1")
-      .first<{ mutation_id: string }>();
-    await mutateDiary(db, date, {
-      mutationId: crypto.randomUUID(),
-      kind: "create",
-      id: null,
-      expectedVersion: null,
-      body: "同日の新しい日記",
-      epoch,
-      absenceToken: absence!.mutation_id,
-    });
-    await expect(saveSummary(context, old)).rejects.toMatchObject({ code: "SUMMARY_CONFLICT" });
-    expect((await getDiary(db, date))!.id).not.toBe(diary.id);
-  });
-
-  it("marks a restored diary stale and rejects an epoch change even on a receipt replay", async () => {
-    const diary = await create();
-    const input = await summary();
-    await saveSummary(context, input);
-    const trash = (await change(diary, "trash")).diary!;
-    await change(trash, "restore");
-    expect((await listPendingSummaries(context, {})).items[0].summaryStatus).toBe("stale");
+  it("rejects a signed cursor after database recovery", async () => {
+    await create("a".repeat(13000));
+    const page = await getMcpDiary(context, { date });
     await db
       .prepare("UPDATE app_meta SET value = ? WHERE key = 'database_epoch'")
       .bind(crypto.randomUUID())
       .run();
-    await expect(saveSummary(context, input)).rejects.toMatchObject({ code: "EPOCH_CHANGED" });
-  });
-
-  it("rechecks the epoch in the transaction, including a change immediately before batch", async () => {
-    await create();
-    const input = await summary();
-    const raced: McpContext = {
-      ...context,
-      db: {
-        prepare: db.prepare.bind(db),
-        batch: async (statements) => {
-          await db
-            .prepare("UPDATE app_meta SET value = ? WHERE key = 'database_epoch'")
-            .bind(crypto.randomUUID())
-            .run();
-          return db.batch(statements);
-        },
-      },
-    };
-    await expect(saveSummary(raced, input)).rejects.toMatchObject({ code: "EPOCH_CHANGED" });
-    expect(await count("summary_mutation_receipts")).toBe(0);
-    expect(await count("summary_history")).toBe(0);
-  });
-
-  it("computes yesterday on the server at Tokyo midnight and year boundaries; empty days stay absent", async () => {
-    await create("年末", "2026-12-31");
-    await create("新年", "2027-01-01");
-    context.now = new Date("2026-12-31T14:59:59Z");
-    expect((await listPendingSummaries(context, {})).items).toEqual([]);
-    context.now = new Date("2026-12-31T15:00:00Z");
-    expect((await listPendingSummaries(context, {})).items.map((item) => item.date)).toEqual([
-      "2026-12-31",
-    ]);
-    context.now = new Date("2027-01-02T00:00:00Z");
-    const first = await listPendingSummaries(context, { limit: 1 });
-    expect(first.nextCursor).toBe("2026-12-31");
-    expect((await listPendingSummaries(context, { cursor: first.nextCursor })).items[0].date).toBe(
-      "2027-01-01",
-    );
-    expect(await count("diaries")).toBe(2);
-  });
-
-  it("exports current and stale summaries in v2 and aborts if summaries change between pages", async () => {
-    for (const day of ["2026-10-16", "2026-10-17", "2026-10-18", date]) await create("架空", day);
-    await saveSummary(context, await summary());
-    const first = await getExportPage(db);
-    const second = await getExportPage(db, first.nextCursor!, first.snapshotToken);
-    expect(first.formatVersion).toBe(3);
-    expect(second.diaries[0].aiSummary?.revision).toBe(1);
-    await saveSummary(context, await summary());
-    await expect(getExportPage(db, first.nextCursor!, first.snapshotToken)).rejects.toMatchObject({
-      code: "EXPORT_CHANGED",
+    await expect(getMcpDiary(context, { date, cursor: page.nextCursor })).rejects.toMatchObject({
+      code: "SOURCE_CHANGED",
     });
   });
+
+  it("returns only diary metadata, excerpts and original content", async () => {
+    const diary = await create("公園で散歩。");
+    const range = { from: date, to: date };
+    const list = await listMcpDiaries(context, range);
+    const search = await searchMcpDiaries(context, { ...range, query: "散歩" });
+    const read = await getMcpDiary(context, { date });
+    const metadata = { id: diary.id, date, version: diary.version, updatedAt: diary.updatedAt };
+    expect(list.items).toEqual([metadata]);
+    expect(search.items).toEqual([{ ...metadata, excerpt: diary.body }]);
+    expect(read.body).toBe(diary.body);
+    for (const key of ["summary", "summaryStatus", "summaryRevision", "sourceToken"])
+      expect(read).not.toHaveProperty(key);
+  });
+
+  it.each(["list_pending_summaries", "save_summary"])(
+    "rejects retired tool %s before charging usage",
+    async (name) => {
+      const response = await handleMcp(
+        rpc({ id: 1, jsonrpc: "2.0", method: "tools/call", params: { name, arguments: {} } }),
+        context,
+      );
+      expect(await response.json()).toMatchObject({
+        error: { code: -32602, message: "Unknown tool" },
+      });
+      expect(await count("mcp_daily_usage")).toBe(0);
+    },
+  );
 
   it("enforces daily shared budgets under concurrency and resets at Tokyo midnight", async () => {
     await db
@@ -385,7 +232,7 @@ describe("MCP and independent summary persistence on D1", () => {
     expect(await count("mcp_daily_usage")).toBe(1);
   });
 
-  it("accepts the official SDK handshake and tools/list/read/write calls", async () => {
+  it("exposes only the three read-only diary tools to the official SDK", async () => {
     await create();
     const client = new Client({ name: "kiroku-test", version: "1" });
     const transport = new StreamableHTTPClientTransport(new URL("https://mcp.example/mcp"), {
@@ -393,19 +240,23 @@ describe("MCP and independent summary persistence on D1", () => {
     });
     await client.connect(transport);
     try {
-      const tools = await client.listTools();
-      expect(tools.tools).toHaveLength(5);
-      expect(
-        tools.tools.find((tool) => tool.name === "save_summary")?.annotations?.readOnlyHint,
-      ).toBe(false);
-      expect(tools.tools.filter((tool) => tool.annotations?.readOnlyHint)).toHaveLength(4);
-      const pending = await client.callTool({ name: "list_pending_summaries", arguments: {} });
-      expect(pending.isError).toBeUndefined();
-      const saved = await client.callTool({
-        name: "save_summary",
-        arguments: { ...(await summary()) },
-      });
-      expect(saved.isError).toBeUndefined();
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name).sort()).toEqual([
+        "get_diary",
+        "list_diaries",
+        "search_diaries",
+      ]);
+      for (const tool of tools) {
+        expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      }
+      const range = { from: date, to: date };
+      for (const call of [
+        { name: "list_diaries", arguments: range },
+        { name: "search_diaries", arguments: { ...range, query: "散歩" } },
+        { name: "get_diary", arguments: { date } },
+      ]) {
+        expect((await client.callTool(call)).isError).toBeUndefined();
+      }
     } finally {
       await client.close();
     }

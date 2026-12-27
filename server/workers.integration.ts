@@ -5,7 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { MutationRequest } from "../src/lib/types";
 import { getDiary, getDiaryState, getEpoch, mutateDiary } from "./diaries";
 import { authenticate } from "./security";
-import { getMcpDiary, saveSummary } from "./mcp-service";
+import { getMcpDiary, listMcpDiaries, searchMcpDiaries } from "./mcp-service";
 import { getNoteState, mutateNote } from "./notes";
 
 const bindings = env as unknown as { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
@@ -127,26 +127,19 @@ describe("official Cloudflare Workers runtime integration", () => {
     ).rejects.toMatchObject({ status: 401, code: "AUTH_REQUIRED" });
   });
 
-  it("saves and replays a summary atomically without changing the source diary", async () => {
+  it("lists, searches and reads the original diary without changing it", async () => {
     const db = bindings.DB.withSession("first-primary");
     const day = "2026-10-18";
     const original = (await mutateDiary(db, day, create())).diary!;
     const context = { db, secret: "worker-test-only-mcp-cursor-key-32-characters" };
     const read = await getMcpDiary(context, { date: day });
-    const request = {
-      mutationId: crypto.randomUUID(),
-      date: day,
-      diaryId: read.id,
-      sourceVersion: read.version,
-      epoch,
-      expectedRevision: read.summaryRevision,
-      summary: "Workers 内の日記を保存した。",
-      sourceToken: read.sourceToken,
-    };
-    expect((await saveSummary(context, request)).appliedRevision).toBe(1);
-    expect((await saveSummary(context, request)).replayed).toBe(true);
+    const range = { from: day, to: day };
+    expect((await listMcpDiaries(context, range)).items[0].id).toBe(original.id);
+    expect((await searchMcpDiaries(context, { ...range, query: "日記" })).items[0].excerpt).toBe(
+      original.body,
+    );
+    expect(read.body).toBe(original.body);
     expect(await getDiary(db, day)).toEqual(original);
-    expect((await getMcpDiary(context, { date: day })).summaryStatus).toBe("current");
   });
 
   it("preserves multibyte and embedded NUL bytes across signed chunks", async () => {
@@ -158,7 +151,7 @@ describe("official Cloudflare Workers runtime integration", () => {
       secret: "worker-test-only-mcp-cursor-key-32-characters",
     };
     const first = await getMcpDiary(context, { date: day });
-    expect(first.sourceToken).toBeNull();
+    expect(first.complete).toBe(false);
     const last = await getMcpDiary(context, { date: day, cursor: first.nextCursor });
     expect(first.body + last.body).toBe(body);
     expect(last.complete).toBe(true);

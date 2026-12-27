@@ -178,7 +178,7 @@ describe("independent notes and durable mutations", () => {
     const note = (await mutateNote(db, id, create("原文\r\n🍵"))).note!;
     const first = await getExportPage(db);
     const exported = await getExportPage(db, "", first.snapshotToken, "");
-    expect(exported.formatVersion).toBe(3);
+    expect(exported.formatVersion).toBe(4);
     expect(exported.notes).toEqual([note]);
     await mutateNote(db, id, operation(note, "update", { ...note, archived: true }));
     await expect(getExportPage(db, "", first.snapshotToken, "")).rejects.toMatchObject({

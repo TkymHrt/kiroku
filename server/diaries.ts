@@ -318,30 +318,26 @@ export async function getExportPage(
     );
   if (noteAfter && !/^[A-Za-z0-9_-]{16,100}$/.test(noteAfter))
     throw new ApiError(400, "INVALID_INPUT", "メモの継続条件が正しくありません。");
-  const [metadata, revisionResult, summaryRevisionResult, rows, noteRevisionResult, noteRows] =
-    await db.batch<Row | { value: string } | { revision: number }>([
-      db.prepare("SELECT value FROM app_meta WHERE key = 'database_epoch'"),
-      db.prepare("SELECT COALESCE(MAX(rowid), 0) AS revision FROM mutation_receipts"),
-      db.prepare("SELECT COALESCE(MAX(rowid), 0) AS revision FROM summary_mutation_receipts"),
-      db
-        .prepare(
-          `SELECT d.*, s.summary AS ai_summary, s.source_version, s.source_epoch,
-          s.revision AS summary_revision, s.updated_at AS summary_updated_at
-          FROM diaries d LEFT JOIN diary_summaries s ON s.diary_id = d.id
-          WHERE d.diary_date > ? AND ? = 1 ORDER BY d.diary_date ASC LIMIT 3`,
-        )
-        .bind(after, noteAfter === undefined ? 1 : 0),
-      db.prepare("SELECT COALESCE(MAX(rowid), 0) AS revision FROM note_mutation_receipts"),
-      db
-        .prepare("SELECT * FROM notes WHERE id > ? AND ? = 1 ORDER BY id ASC LIMIT 3")
-        .bind(noteAfter ?? "", noteAfter !== undefined ? 1 : 0),
-    ]);
+  const [metadata, revisionResult, rows, noteRevisionResult, noteRows] = await db.batch<
+    Row | { value: string } | { revision: number }
+  >([
+    db.prepare("SELECT value FROM app_meta WHERE key = 'database_epoch'"),
+    db.prepare("SELECT COALESCE(MAX(rowid), 0) AS revision FROM mutation_receipts"),
+    db
+      .prepare(
+        "SELECT * FROM diaries WHERE diary_date > ? AND ? = 1 ORDER BY diary_date ASC LIMIT 3",
+      )
+      .bind(after, noteAfter === undefined ? 1 : 0),
+    db.prepare("SELECT COALESCE(MAX(rowid), 0) AS revision FROM note_mutation_receipts"),
+    db
+      .prepare("SELECT * FROM notes WHERE id > ? AND ? = 1 ORDER BY id ASC LIMIT 3")
+      .bind(noteAfter ?? "", noteAfter !== undefined ? 1 : 0),
+  ]);
   const epoch = (metadata.results[0] as { value: string } | undefined)?.value;
   if (!epoch) throw new ApiError(503, "DATABASE_NOT_READY", "データベースの準備ができていません。");
   const revision = (revisionResult.results[0] as { revision: number }).revision;
-  const summaryRevision = (summaryRevisionResult.results[0] as { revision: number }).revision;
   const noteRevision = (noteRevisionResult.results[0] as { revision: number }).revision;
-  const currentToken = `${epoch}:${revision}:${summaryRevision}:${noteRevision}`;
+  const currentToken = `${epoch}:${revision}:${noteRevision}`;
   if (snapshotToken !== undefined && snapshotToken !== currentToken) {
     throw new ApiError(
       409,
@@ -351,27 +347,7 @@ export async function getExportPage(
       epoch,
     );
   }
-  const diaries = (
-    rows.results as (Row & {
-      ai_summary: string | null;
-      source_version: number;
-      source_epoch: string;
-      summary_revision: number;
-      summary_updated_at: string;
-    })[]
-  ).map((row) => ({
-    ...toDiary(row),
-    aiSummary:
-      row.ai_summary === null
-        ? null
-        : {
-            summary: row.ai_summary,
-            sourceVersion: row.source_version,
-            sourceEpoch: row.source_epoch,
-            revision: row.summary_revision,
-            updatedAt: row.summary_updated_at,
-          },
-  }));
+  const diaries = (rows.results as Row[]).map(toDiary);
   const notes: Note[] = (
     noteRows.results as unknown as {
       id: string;
@@ -396,7 +372,7 @@ export async function getExportPage(
     updatedAt: row.updated_at,
   }));
   return {
-    formatVersion: 3,
+    formatVersion: 4,
     exportedAt: new Date().toISOString(),
     epoch,
     snapshotToken: currentToken,

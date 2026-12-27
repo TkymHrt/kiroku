@@ -134,14 +134,6 @@ def fixture() -> sqlite3.Connection:
     ]:
         connection.execute("INSERT INTO mutation_receipts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                            (mutation, fingerprint * 64, identity, date, kind, version, epoch, stamp))
-    for identity in ["fixture-near-limit", "fixture-trash"]:
-        for revision in [1, 2]:
-            connection.execute("INSERT INTO summary_history VALUES (?, ?, ?, ?, ?, ?)",
-                               (identity, revision, 7, epoch, f"架空の要約 {revision} 🍵", stamp))
-        connection.execute("INSERT INTO diary_summaries VALUES (?, ?, ?, ?, ?, ?)",
-                           (identity, 7, epoch, 2, "架空の要約 2 🍵", stamp))
-    connection.execute("INSERT INTO summary_mutation_receipts VALUES (?, ?, ?, ?, ?, ?, ?)",
-                       ("fixture-summary-operation", "e" * 64, "fixture-near-limit", 7, 2, epoch, stamp))
     connection.execute("INSERT INTO mcp_daily_usage VALUES (?, ?, ?, ?)", ("2026-10-20", 10, 2, 24000))
     connection.commit()
     return connection
@@ -357,7 +349,7 @@ def self_test(output: Path) -> None:
         report = {"checkedAt": now(), "kind": "local-sqlite-only", "passed": True,
                   "sqlExportImportMatched": True, "chunkedParameterizedTransferMatched": True,
                   "epochRotated": True, "nonemptyTargetRefused": True, "maxSqlBytes": mirror.max_sql_bytes,
-                  "metadataTablesMatched": ["app_meta", "mutation_receipts", "summary_mutation_receipts", "mcp_daily_usage"],
+                  "metadataTablesMatched": ["app_meta", "mutation_receipts", "note_mutation_receipts", "mcp_daily_usage"],
                   "tablesMatched": tables(original), "foreignKeysChecked": True, "indexesRestored": indexes,
                   "maxBoundStringBytes": mirror.max_parameter_bytes,
                   "sqlBackupBytes": sql.stat().st_size, "bodies": body_proof(original),
@@ -434,7 +426,7 @@ def remote_proof(output: Path) -> None:
             rotate_epoch(target)
             report.update({"passed": True, "sqlExportImportMatched": True,
                            "chunkedParameterizedTransferMatched": True, "epochRotated": True,
-                           "metadataTablesMatched": ["app_meta", "mutation_receipts", "summary_mutation_receipts", "mcp_daily_usage"],
+                           "metadataTablesMatched": ["app_meta", "mutation_receipts", "note_mutation_receipts", "mcp_daily_usage"],
                            "tablesMatched": tables(exported), "foreignKeysChecked": True, "indexesRestored": indexes,
                            "bodies": body_proof(exported), "sqlBackupBytes": sql.stat().st_size})
     except Exception as error:
@@ -487,7 +479,7 @@ def restore_empty(args: Any) -> None:
     write_report(args.report, {"checkedAt": now(), "kind": "real-empty-cloudflare-d1-restore",
         "passed": True, "databaseId": identity, "databaseName": args.expected_name,
         "allTableDigestsMatchedBeforeEpochRotation": True, "epochRotated": True,
-        "metadataTablesMatched": [name for name in ("app_meta", "mutation_receipts", "summary_mutation_receipts", "mcp_daily_usage") if name in tables(source)],
+        "metadataTablesMatched": [name for name in ("app_meta", "mutation_receipts", "note_mutation_receipts", "summary_mutation_receipts", "mcp_daily_usage") if name in tables(source)],
         "tablesMatched": tables(source), "foreignKeysChecked": True, "indexesRestored": indexes,
         "sqlSha256": sha(args.sql.read_bytes()), "bodies": body_proof(source),
         "applicationBindingChanged": False})
