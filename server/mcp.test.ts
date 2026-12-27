@@ -1,17 +1,16 @@
-import { readFileSync, readdirSync } from "node:fs";
 import type { Miniflare } from "miniflare";
-import { createD1TestWorker } from "./test-worker";
+import { createD1TestWorker, migrateTestDatabase } from "./test-worker";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Diary, MutationRequest } from "../src/lib/types";
 import { mutateDiary } from "./diaries";
+import { MCP_LIMITS } from "./mcp-limits";
 import { handleMcp } from "./mcp";
 import {
   chargeMcp,
   getMcpDiary,
   listMcpDiaries,
-  MCP_LIMITS,
   searchMcpDiaries,
   type McpContext,
 } from "./mcp-service";
@@ -22,19 +21,11 @@ describe("Read-only diary MCP on D1", () => {
   let context: McpContext;
   let epoch: string;
   const date = "2026-10-19";
+  const readTools = ["get_diary", "list_diaries", "search_diaries"];
   beforeAll(async () => {
     runtime = createD1TestWorker("mcp-tests");
-    db = (await runtime.getD1Database("DB")) as unknown as D1Database;
-    const directory = new URL("../db/migrations/", import.meta.url);
-    for (const name of readdirSync(directory)
-      .filter((name) => name.endsWith(".sql"))
-      .sort()) {
-      for (const statement of readFileSync(new URL(name, directory), "utf8")
-        .split(";")
-        .filter((sql) => sql.trim()))
-        await db.prepare(statement).run();
-    }
-  });
+    db = await migrateTestDatabase(runtime);
+  }, 30_000);
   afterAll(async () => {
     await runtime?.dispose();
   });
@@ -74,8 +65,9 @@ describe("Read-only diary MCP on D1", () => {
       ...(kind === "update" ? { body } : {}),
     });
   }
-  async function count(table: string) {
-    return (await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())!.n;
+  async function usageRows() {
+    return (await db.prepare("SELECT COUNT(*) AS n FROM mcp_daily_usage").first<{ n: number }>())!
+      .n;
   }
   function rpc(body: unknown, headers: HeadersInit = {}) {
     const requestHeaders = new Headers({
@@ -211,7 +203,7 @@ describe("Read-only diary MCP on D1", () => {
       expect(await response.json()).toMatchObject({
         error: { code: -32602, message: "Unknown tool" },
       });
-      expect(await count("mcp_daily_usage")).toBe(0);
+      expect(await usageRows()).toBe(0);
     },
   );
 
@@ -229,8 +221,37 @@ describe("Read-only diary MCP on D1", () => {
     expect(result.filter((item) => item.status === "fulfilled")).toHaveLength(1);
     context.now = new Date("2026-10-21T15:00:00Z");
     await chargeMcp(context, "search_diaries");
-    expect(await count("mcp_daily_usage")).toBe(1);
+    expect(await usageRows()).toBe(1);
   });
+
+  it.each(["2025-03-26", "2025-06-18", "2025-11-25"])(
+    "negotiates %s and accepts its protocol header",
+    async (protocolVersion) => {
+      const response = await handleMcp(
+        rpc({
+          id: 1,
+          jsonrpc: "2.0",
+          method: "initialize",
+          params: {
+            protocolVersion,
+            capabilities: {},
+            clientInfo: { name: "kiroku-test", version: "1" },
+          },
+        }),
+        context,
+      );
+      expect(await response.json()).toMatchObject({ result: { protocolVersion } });
+      const list = await handleMcp(
+        rpc(
+          { id: 2, jsonrpc: "2.0", method: "tools/list" },
+          { "mcp-protocol-version": protocolVersion },
+        ),
+        context,
+      );
+      const { result } = (await list.json()) as { result: { tools: { name: string }[] } };
+      expect(result.tools.map((tool) => tool.name).sort()).toEqual(readTools);
+    },
+  );
 
   it("exposes only the three read-only diary tools to the official SDK", async () => {
     await create();
@@ -241,11 +262,7 @@ describe("Read-only diary MCP on D1", () => {
     await client.connect(transport);
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name).sort()).toEqual([
-        "get_diary",
-        "list_diaries",
-        "search_diaries",
-      ]);
+      expect(tools.map((tool) => tool.name).sort()).toEqual(readTools);
       for (const tool of tools) {
         expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
       }

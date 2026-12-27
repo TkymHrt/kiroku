@@ -1,4 +1,4 @@
-export interface NetworkDeadlineOptions {
+interface NetworkDeadlineOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
 }

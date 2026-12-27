@@ -7,7 +7,7 @@ import {
   type MutationResponse,
 } from "./types";
 import {
-  createDraftRepository,
+  DraftRepository,
   DraftRevisionConflict,
   emptyDraft,
   type Draft,
@@ -86,11 +86,7 @@ function sameServer(a: Diary | null | undefined, b: Diary | null | undefined): b
 }
 
 function sameBaseline(a: Draft, b: Draft): boolean {
-  return (
-    sameServer(a.diary, b.diary) &&
-    a.epoch === b.epoch &&
-    (a.absenceToken ?? null) === (b.absenceToken ?? null)
-  );
+  return sameServer(a.diary, b.diary) && a.epoch === b.epoch && a.absenceToken === b.absenceToken;
 }
 
 function isDiary(value: unknown): value is Diary {
@@ -136,7 +132,7 @@ export class DiarySyncEngine {
 
   constructor(options: SyncOptions = {}) {
     this.queue = options.queue ?? new SyncQueue();
-    this.repository = options.repository ?? createDraftRepository();
+    this.repository = options.repository ?? new DraftRepository();
     this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
     this.debounceMs = options.debounceMs ?? 1000;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 180_000;
@@ -316,9 +312,7 @@ export class DiarySyncEngine {
           if (
             !local.pending &&
             (!sameServer(local.diary, response.diary) ||
-              (!local.diary &&
-                !response.diary &&
-                (local.absenceToken ?? null) !== response.absenceToken))
+              (!local.diary && !response.diary && local.absenceToken !== response.absenceToken))
           ) {
             return this.withConflict(
               local,
@@ -332,19 +326,20 @@ export class DiarySyncEngine {
             ...local,
             epoch: response.epoch,
             diary: local.diary ?? response.diary,
-            absenceToken: local.epoch ? (local.absenceToken ?? null) : response.absenceToken,
+            absenceToken: local.epoch ? local.absenceToken : response.absenceToken,
           };
         }
         return {
-          ...local,
+          ...emptyDraft(date, this.iso()),
+          revision: local.revision,
+          retryAt: local.retryAt,
+          retryAfterUntil: local.retryAfterUntil,
+          retryCount: local.retryCount,
           body: response.diary?.body ?? "",
           diary: response.diary,
           epoch: response.epoch,
           absenceToken: response.absenceToken,
           tombstone: false,
-          problem: null,
-          lastSyncedAt: this.iso(),
-          updatedAt: this.iso(),
         };
       });
       if (result?.dirty || result?.pending) this.schedule(date, 0);
@@ -785,7 +780,6 @@ export class DiarySyncEngine {
             tombstone: true,
             lease: undefined,
             unsyncedSince: null,
-            lastSyncedAt: this.iso(),
             retryAt: 0,
             retryAfterUntil: 0,
             retryCount: 0,
@@ -808,7 +802,6 @@ export class DiarySyncEngine {
           problem: null,
           lease: undefined,
           unsyncedSince: dirty ? current.unsyncedSince : null,
-          lastSyncedAt: this.iso(),
           retryAt: 0,
           retryAfterUntil: 0,
           retryCount: 0,
@@ -832,7 +825,7 @@ export class DiarySyncEngine {
       expectedVersion: record.diary?.version ?? null,
       epoch: record.epoch!,
       revision: record.revision,
-      ...(kind === "create" ? { absenceToken: record.absenceToken ?? null } : {}),
+      ...(kind === "create" ? { absenceToken: record.absenceToken } : {}),
       ...(kind === "create" || kind === "update" ? { body: record.body } : {}),
     };
   }
@@ -886,6 +879,7 @@ export class DiarySyncEngine {
         }
         if (
           typeof data.epoch !== "string" ||
+          (data.absenceToken !== null && typeof data.absenceToken !== "string") ||
           (data.diary !== null && !isDiary(data.diary)) ||
           (payload &&
             (data.mutationId !== payload.mutationId ||

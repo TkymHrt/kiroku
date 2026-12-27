@@ -81,4 +81,4 @@ mise exec -- bun run check
 - 画面の方針と見た目は [PRODUCT.md](../PRODUCT.md) と [DESIGN.md](../DESIGN.md)、変更の経緯は [UIの変更記録](ui-refinement.md) にまとめています。
 - [要件](requirements.md)と[メモの仕様](notes.md)に機能の範囲を記載しています。添付、Keepからのインポート、AIによる原文編集、自動デプロイは対象外です。
 - [公開記録](deployment.md)と[ローカル検証](local-test-results.md)には、それぞれの環境で実行した試験を記録しています。
-- [受入表](verification.md)ではAndroid実機、別アカウントの拒否、本番でのAccess期限切れ、DB復旧後の端末との整合性が未確認です。[MCPの検証](mcp-verification.md)には初回のCPU超過と実行時刻の不一致が残っています。
+- [受入表](verification.md)ではAndroid実機、別アカウントの拒否、本番でのAccess期限切れ、DB復旧後の端末との整合性が未確認です。[MCPの検証](mcp-verification.md)には初回のCPU超過を記録しています。

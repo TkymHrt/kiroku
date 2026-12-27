@@ -1,6 +1,5 @@
-import { readFileSync, readdirSync } from "node:fs";
 import type { Miniflare } from "miniflare";
-import { createD1TestWorker } from "./test-worker";
+import { createD1TestWorker, migrateTestDatabase } from "./test-worker";
 import { IDBFactory } from "fake-indexeddb";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
@@ -27,16 +26,7 @@ describe("independent notes and durable mutations", () => {
   let epoch: string;
   beforeAll(async () => {
     runtime = createD1TestWorker("note-tests");
-    db = (await runtime.getD1Database("DB")) as unknown as D1Database;
-    const directory = new URL("../db/migrations/", import.meta.url);
-    for (const name of readdirSync(directory)
-      .filter((file) => file.endsWith(".sql"))
-      .sort()) {
-      for (const statement of readFileSync(new URL(name, directory), "utf8")
-        .split(";")
-        .filter((part) => part.trim()))
-        await db.prepare(statement).run();
-    }
+    db = await migrateTestDatabase(runtime);
   }, 30_000);
   afterAll(async () => {
     await runtime?.dispose();

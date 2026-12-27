@@ -28,7 +28,7 @@ interface NoteRow {
   completed_count: number;
 }
 const idPattern = /^[A-Za-z0-9_-]{16,100}$/;
-export function validateNoteId(id: string): string {
+function validateNoteId(id: string): string {
   if (!idPattern.test(id))
     throw new ApiError(400, "INVALID_INPUT", "メモの指定が正しくありません。");
   return id;

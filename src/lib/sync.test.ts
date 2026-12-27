@@ -189,6 +189,37 @@ describe("durable draft repository", () => {
     expect(server.requests).toHaveLength(0);
   });
 
+  it("refreshes a synced cache in the current shape without resetting the editor revision", async () => {
+    const repo = repository();
+    const server = new FakeServer();
+    server.diaries.set(date, diary("saved"));
+    await repo.change(date, () => ({ ...emptyDraft(date), revision: 7, obsolete: true }));
+    const app = engine(repo, server);
+    await app.start();
+    await app.open(date);
+    const cached = await repo.get(date);
+    expect(cached).toMatchObject({ body: "saved", revision: 7 });
+    expect(cached).not.toHaveProperty("obsolete");
+    expect(server.requests).toHaveLength(0);
+  });
+
+  it("keeps local text if the server omits the required absence token", async () => {
+    const repo = repository();
+    const server = new FakeServer();
+    server.fetch = async () => json({ diary: null, epoch: server.epoch });
+    const app = engine(repo, server);
+    await app.start();
+    await app.openLocal(date);
+    await app.edit(date, "offline text");
+    await app.refresh(date);
+    expect(await repo.get(date)).toMatchObject({
+      body: "offline text",
+      dirty: true,
+      epoch: null,
+      problem: { kind: "network" },
+    });
+  });
+
   it("blocks a stale editor without replacing the other tab’s durable text", async () => {
     const factory = new IDBFactory();
     const repoA = repository(factory, "tabs");

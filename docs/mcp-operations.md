@@ -8,10 +8,6 @@ MCP URLは `https://kiroku.tkymhrt.dpdns.org/mcp`、認証はOAuth/DCR。path別
 
 401のWWW-Authenticateにあるresource_metadataから接続情報を検出する。確認時のmetadataは `/.well-known/cloudflare-access-protected-resource/mcp`、issuerは `https://tkymhrt.cloudflareaccess.com`。パスを決め打ちせず、実際の401ヘッダーを使う。
 
-## 旧版からの切り替え
-
-旧版でChatGPTに登録した「きろくの日次要約」は本人が停止済み。公開後はプラグイン「きろく」のツール一覧を更新し、「ChatGPTへの登録」に記載した3件だけが表示されることを確認する。旧ツール `list_pending_summaries` と `save_summary` は呼び出すと `Unknown tool` になる。
-
 ## 認証と公開設定
 
 既存のACCESS_TEAM_DOMAIN・ACCESS_AUD・ACCESS_EMAIL、本人限定policy、ブラウザAPIのCSRFを維持し、次をVoidのserver secretsへ追加する。
@@ -34,6 +30,8 @@ AccessがBearerを検証・消費し、Workerへ署名済みCf-Access-Jwt-Assert
 
 Edgeで「プラグイン」→「追加」→「カスタムMCPサーバーを追加」から、名前・用途・MCP URL・OAuthを設定する。OAuth検出後に認可/token/登録URL・issuer・resourceが自分のCloudflare設定で、DCRが選択されていることを確認する。
 
+接続済みの場合はプラグイン「きろく」の管理画面で「ツールを更新」を実行する。
+
 本人認証後、`list_diaries`・`search_diaries`・`get_diary` の3件がすべて読み取り専用と表示されることを確認する。架空データで一覧、検索、原文取得を試す。長文は同じ日付と `nextCursor` で続きの原文を取得し、`complete=true` まで連結する。途中で日記が変わった場合は先頭から取得し直す。
 
 起動済みのloopback開発環境ではInspectorも使える。
@@ -46,8 +44,4 @@ mise exec -- bunx @modelcontextprotocol/inspector --cli http://127.0.0.1:5173/mc
 
 日次上限は500 tool calls・20検索・原文予約2,000,000bytes。get_diaryは1回12,000bytesを先に予約し、端数・失敗も消費する。一覧366日・検索31日までとし、全件取得を繰り返さない。
 
-JSON形式版4は原文とメモを出力する。旧要約と履歴は移行前の暗号化バックアップで確認する。
-
-利用量の記録でD1を更新するため、バックアップ中はMCPも停止する。履歴やreceiptを含む完全退避と復旧は [運用手順](operations.md#障害復旧) に従う。書き込み再開前にepochを回転し、分割取得は先頭からやり直す。
-
-D1の容量・増加速度は手動で確認する。250MB到達、または現在の増加で半年以内に500MB到達が見込まれる時を移行検討の目安とする。日記とメモの永久receipt・indexも含める。CPU超過を含む制約は [実測](mcp-verification.md) を参照する。
+利用量の記録でD1を更新するため、バックアップ中はMCPも停止する。[SQLの保管と復旧](operations.md#障害復旧)と[容量確認の目安](operations.md#無料枠の確認)は運用手順を参照する。復旧後は書き込み再開前にepochを回転し、分割取得は先頭からやり直す。

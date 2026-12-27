@@ -18,7 +18,7 @@ schema変更時はVoidでmigrationを生成し、SQLをレビューしてから�
 mise exec -- python scripts/backup_restore.py self-test --report test-results/local-backup-proof.json
 ```
 
-この試験は空SQLiteに1,000,000バイト本文・空本文・ゴミ箱・履歴を作り、SQL復元、分割パラメータ復元、全表digest/本文SHA-256、外部キー、epoch回転を確認する。実D1試験ではない。本文は一時領域から終了時に削除し、本文を含まないJSONだけを残す。
+この試験は空SQLiteに1,000,000バイト本文・空本文・ゴミ箱・日記とメモのreceiptを作り、SQL復元、分割パラメータ復元、全表digest/本文SHA-256、外部キー、epoch回転を確認する。実D1試験ではない。本文は一時領域から終了時に削除し、本文を含まないJSONだけを残す。
 
 PR・mainへのpushで `.github/workflows/ci.yml` が `check` とローカル復元試験を実行する。E2E・実Cloudflare試験・デプロイはCIに含めず、本番の認証情報やリソースを使わない。
 
@@ -59,7 +59,7 @@ SQL退避・分割復元は下記の既存スクリプトを使う。Voidの `db
 
 配信JS/CSSはビルド時にmanifestと照合したファイルだけ、ブラウザのprivate immutable cacheを許可する。公開後は両originの新しいJS/CSSのSHA-256、保存方針、Pragmaがないことを確認し、HTML/sessionのno-storeと8ヘッダー、匿名時のAccess拒否も確認する。`public/_headers` は共通のセキュリティヘッダー、ビルド用プラグインは配信物ごとの規則を管理する。生成した `.cloudflare/output/v1/workers/default/assets/_headers` を直接編集しない。
 
-現行Void 1.2.1のバージョン固定アップローダーは `_headers` を送らないため、ローカルAssetsだけの確認を公開成功の代用にしない。Workerのmanifest照合で保存方針を設定し、生成規則がある場合と、公開時と同じく規則を除いた場合の両方を確認する。
+Void 1.2.1での公開時には `_headers` が送信されなかったため、ローカルAssetsだけの確認を公開成功の代用にしない。Workerのmanifest照合で保存方針を設定し、生成規則がある場合と、公開時と同じく規則を除いた場合の両方を確認する。
 
 ### ドメインと旧URLの下書き
 
@@ -82,17 +82,15 @@ remote-exportは空SQLiteへの読戻しとライブD1の全表digest比較を�
 
 SQL入力は自分の信頼するバックアップだけに限定する。取得元との一致は実D1での復旧成功を意味しない。JSON形式版4は日記とメモの出力用で、receiptを含むDB退避にはSQLを使う。
 
-### 旧要約の廃止とバックアップ
+### 移行前の保管データ
 
-`20261227151720_messy_paper_doll.sql` は `diary_summaries`、`summary_history`、`summary_mutation_receipts` だけを削除する。適用前に旧要約への依存を外したWorkerを `--skip-migrations` で先に公開し、MCPを一時停止する。SQLを暗号化して保存し、復号したSQLを空のローカルSQLiteに復元して全表を本番と照合する。削除SQLをその復元先で予行し、対象外の表の一致を確認してから本番へ適用する。適用後に残る全アプリ表と外部キーを確認し、MCPを再開する。DBを巻き戻さない移行ではepochを維持する。
-
-移行前のSQLと、日付付きの旧要約・全履歴を収めた別ファイルは開発PCの `%LOCALAPPDATA%\Kiroku\Backups` 配下でWindows DPAPI（CurrentUser）により暗号化して保管する。同じPCの同じWindowsユーザーで復号する。復号先には暗号化された非共有領域の新しいファイルを指定する。旧SQLを復元するときはこのmigrationの再適用前に要約の退避を確認する。
+旧要約・履歴と移行前のSQLは、開発PCでWindows DPAPI（CurrentUser）により暗号化して保管している。[保管先と移行記録](mcp-deployment.md)を参照し、同じPC・同じWindowsユーザーで復号する。旧SQLの確認には当時の `backup_restore.py`（Gitの `ef74273`）の `verify-sql` を隔離したローカル環境で使う。復号先には暗号化された非共有領域の新しいファイルを指定する。
 
 ## 1MBと復元経路
 
 D1のSQL文上限は100,000バイト、文字列/BLOB/1行は2,000,000バイト。本文上限1,000,000バイトの単一INSERTは通常importできない場合がある。[D1 limits](https://developers.cloudflare.com/d1/platform/limits/)。
 
-backup_restore.pyはSQLを空SQLiteへ読み、schema作成後、パラメータ付きINSERTと最大48,000 UTF-8バイトの追記UPDATEで空D1へ転送する。Unicode境界で分割し、全表digest・本文SHA・外部キーを検証する。親表から子表へ入れ、外部キーを無効化しない。旧3表のバックアップも扱うが、新コード接続前に必要なmigrationをVoidで適用する。
+backup_restore.pyはSQLを空SQLiteへ読み、schema作成後、パラメータ付きINSERTと最大48,000 UTF-8バイトの追記UPDATEで空D1へ転送する。Unicode境界で分割し、全表digest・本文SHA・外部キーを検証する。対象は現行のアプリ6表と、存在する場合は移行管理表（`d1_migrations`、`_void_migrations`）。アプリ表の過不足や外部キー依存があれば転送先へ書き込む前に停止する。
 
 新しい空DBだけを対象にする。途中失敗を成功扱いせず、アプリを接続しない。現行table/index向けの処理なので、trigger/view/BLOB追加時は再設計・再検証する。
 

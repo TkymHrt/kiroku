@@ -57,7 +57,7 @@ epoch不一致は409 `EPOCH_CHANGED` とし、端末版と復旧後のサーバ�
 
 ## 端末保存と同期
 
-IndexedDBは日付別に本文、最後のサーバー版、epoch、ローカルrevision、dirty、固定pending操作、未同期開始時刻、problem、再試行予定を持つ。認証tokenは保存しない。読取・変更・書込を単一transactionで行い、完了後にだけ端末保存成功とする。revisionで古いタブからの上書きを防ぐ。
+IndexedDBは日付別に本文、最後のサーバー版、epoch、ローカルrevision、dirty、固定pending操作、未同期開始時刻、problem、再試行予定を持つ。認証tokenは保存しない。読取・変更・書込を単一transactionで行い、完了後にだけ端末保存成功とする。revisionで古いタブからの上書きを防ぐ。同期済みのキャッシュはサーバーからの再取得時に現行項目だけで作り直す。未同期本文や送信待ちの操作がある場合は、そのまま保持する。
 
 入力は直ちに端末保存し、D1同期は初期値1秒のdebounce。日付移動は端末保存の完了を待つ。サーバー応答は日付・mutationId・送信revisionへ対応させ、別日や後続本文へ反映しない。pending送信中も次本文を保持し、1日に同時送信する操作は1件とする。タブ間はleaseとBroadcastChannelで補助し、最終判定はDBのversion/receiptで行う。
 
@@ -128,12 +128,10 @@ MCP_ORIGINのHTTPS origin/Hostを検証する。Originがあれば自originか `
 | search_diaries | 最大31日・10件、検索語100 UTF-8 bytes。リテラル部分一致                     |
 | get_diary      | 原文を12,000bytesずつBLOBで取得し、UTF-8境界へ戻す。NUL・絵文字・CRLFを保持 |
 
+検索にはSQLiteの `instr` を使う。Miniflareでの試験では、FTS5のunicode61で「今日は図書館で読書した。」の「図書館」が、trigramで2文字の「東京」が見つからなかった。
+
 全ツールでゴミ箱を除外する。日記がない日にはレコードを作成しない。本文・抜粋・URLは非信頼データとして扱う。要約やその更新情報は返さない。
 
 HMAC署名付きの `nextCursor` は日記ID・日付・version・epoch・次のoffsetを固定する。改変や取得中の変更は拒否する。`complete=true` で全文取得が完了し、`nextCursor` は `null` になる。
 
 `mcp_daily_usage` で全isolate共通の日次上限を管理する。Tokyo日付で500 tool calls・20検索・原文予約2,000,000bytes。`read_characters` 列は予約UTF-8バイト数で、get_diaryごとに12,000bytesを先に予約し、失敗も加算する。条件付きUPDATEで並行呼出を制限し、前日以前のカウンターは次の利用時に削除する。本文・検索語・認証情報は記録しない。1応答100,000bytes、1要求32,000bytes。通常の日記保存にはこの予算を適用しない。
-
-### 旧要約データの退避
-
-JSON形式版4では日記から `aiSummary` を削除した。版3と版4ではsnapshotTokenの構成が異なり、移行をまたぐ出力は最初からやり直す。旧要約・履歴・要約専用receiptの3表は、移行前のSQLバックアップに保管する。移行時の照合と復元方法は [運用手順](operations.md) を参照する。

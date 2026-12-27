@@ -21,7 +21,7 @@ interface Receipt {
 const columns = "id, diary_date, body, version, deleted_at, created_at, updated_at";
 const summaryColumns = "id, diary_date, version, deleted_at, created_at, updated_at";
 
-export function toDiary(row: Row): Diary {
+function toDiary(row: Row): Diary {
   return {
     id: row.id,
     date: row.diary_date,

@@ -1,4 +1,4 @@
-import { createDraftRepository } from "./drafts";
+import { DraftRepository } from "./drafts";
 import { DiarySyncEngine, type SyncOptions } from "./sync";
 import { bodyBytes, type Diary } from "./types";
 import {
@@ -29,7 +29,7 @@ export function createNoteSyncEngine(options: SyncOptions = {}): DiarySyncEngine
     options.fetcher ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   return new DiarySyncEngine({
     ...options,
-    repository: options.repository ?? createDraftRepository("kiroku-note-drafts-v1"),
+    repository: options.repository ?? new DraftRepository("kiroku-note-drafts-v1"),
     channelName: "kiroku-note-draft-changes",
     measureBody: (body) => bodyBytes(decodeNote(body).body),
     fetcher: async (input, init) => {

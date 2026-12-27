@@ -1,7 +1,7 @@
 import { ApiError } from "./errors";
 import { authenticate, isLoopback, type AccessConfig } from "./security";
 
-export interface McpConfig extends AccessConfig {
+interface McpConfig extends AccessConfig {
   MCP_ORIGIN?: string;
   MCP_ACCESS_AUD?: string;
   MCP_CURSOR_SECRET?: string;

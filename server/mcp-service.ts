@@ -2,7 +2,6 @@ import { tokyoToday } from "../src/lib/types";
 import { ApiError } from "./errors";
 import { validateDate } from "./validation";
 import { MCP_LIMITS } from "./mcp-limits";
-export { MCP_LIMITS } from "./mcp-limits";
 
 type Connection = Pick<D1Database, "prepare" | "batch">;
 export interface McpContext {

@@ -1,13 +1,7 @@
 import type { Diary } from "./types";
 
 export type MutationKind = "create" | "update" | "trash" | "restore" | "purge";
-export type DraftProblemKind =
-  | "auth"
-  | "conflict"
-  | "validation"
-  | "recovery"
-  | "network"
-  | "storage";
+type DraftProblemKind = "auth" | "conflict" | "validation" | "recovery" | "network" | "storage";
 
 export interface DraftProblem {
   kind: DraftProblemKind;
@@ -42,7 +36,6 @@ export interface Draft {
   problem: DraftProblem | null;
   unsyncedSince: string | null;
   updatedAt: string;
-  lastSyncedAt: string | null;
   /** A purged diary is never silently converted into a new diary by an old editor. */
   tombstone?: boolean;
   retryAt?: number;
@@ -71,7 +64,6 @@ export function emptyDraft(date: string, now = new Date().toISOString()): Draft 
     problem: null,
     unsyncedSince: null,
     updatedAt: now,
-    lastSyncedAt: null,
   };
 }
 
@@ -186,8 +178,4 @@ export class DraftRepository implements DraftRepositoryLike {
     );
     this.database = null;
   }
-}
-
-export function createDraftRepository(name?: string): DraftRepository {
-  return new DraftRepository(name);
 }

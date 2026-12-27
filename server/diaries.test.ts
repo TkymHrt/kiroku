@@ -1,6 +1,5 @@
-import { readFileSync, readdirSync } from "node:fs";
 import type { Miniflare } from "miniflare";
-import { createD1TestWorker } from "./test-worker";
+import { createD1TestWorker, migrateTestDatabase } from "./test-worker";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import type { Diary, MutationRequest } from "../src/lib/types";
 import {
@@ -22,15 +21,7 @@ describe("D1 diary persistence and durable mutations", () => {
 
   beforeAll(async () => {
     runtime = createD1TestWorker("diary-tests");
-    db = (await runtime.getD1Database("DB")) as unknown as D1Database;
-    const directory = new URL("../db/migrations/", import.meta.url);
-    for (const name of readdirSync(directory)
-      .filter((file) => file.endsWith(".sql"))
-      .sort()) {
-      const sql = readFileSync(new URL(name, directory), "utf8");
-      for (const statement of sql.split(";").filter((part) => part.trim()))
-        await db.prepare(statement).run();
-    }
+    db = await migrateTestDatabase(runtime);
   }, 30_000);
   afterAll(async () => {
     await runtime?.dispose();

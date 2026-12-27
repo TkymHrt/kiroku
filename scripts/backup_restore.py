@@ -26,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SQL_LIMIT = 100_000
 CHUNK_LIMIT = 48_000
 TEMP_PREFIX = "kiroku-restore-check-"
+BODY_TABLES = ("diaries", "notes")
+METADATA_TABLES = ("app_meta", "mutation_receipts", "note_mutation_receipts", "mcp_daily_usage")
+MIGRATION_TABLES = {"d1_migrations", "_void_migrations"}
 
 
 def sha(data: bytes) -> str:
@@ -42,10 +45,13 @@ def q(name: str) -> str:
 
 
 def tables(connection: sqlite3.Connection) -> list[str]:
-    return [r[0] for r in connection.execute(
+    names = [r[0] for r in connection.execute(
         "SELECT name FROM sqlite_schema WHERE type='table' "
-        "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
+        "AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name"
     )]
+    if set(names) - MIGRATION_TABLES != {*BODY_TABLES, *METADATA_TABLES}:
+        raise RuntimeError("Unexpected application tables. Use the backup tool matching the database version.")
+    return names
 
 
 def digest_rows(rows: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -202,31 +208,22 @@ class RemoteD1:
 def transfer(source: sqlite3.Connection, target: Any) -> None:
     # Restore only into an empty target. No DROP, upsert, delete or overwrite.
     existing = target.query("SELECT name FROM sqlite_schema WHERE type='table' "
-                            "AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'")
+                            "AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'")
     if existing:
         raise RuntimeError("Restore target is not empty; refusing to overwrite")
     source.row_factory = sqlite3.Row
     table_names = tables(source)
     schema = source.execute("SELECT type, name, sql FROM sqlite_schema "
-                            "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
-                            "AND name NOT LIKE '_cf_%' ORDER BY type, name").fetchall()
+                            "WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' "
+                            "AND name NOT GLOB '_cf_*' ORDER BY type, name").fetchall()
     if any(row["type"] not in ("table", "index") for row in schema):
         raise RuntimeError("Restore supports this MVP's tables/indexes; review triggers/views manually")
+    if any(source.execute(f"PRAGMA foreign_key_list({q(table)})").fetchone() for table in table_names):
+        raise RuntimeError("Foreign keys require a reviewed insertion order")
     for item in schema:
         if item["type"] == "table":
             target.query(item["sql"])
-    # Insert parents before children while keeping D1 foreign keys enforced.
-    remaining = set(table_names)
-    ordered: list[str] = []
-    while remaining:
-        ready = sorted(table for table in remaining if not {
-            row["table"] for row in source.execute(f"PRAGMA foreign_key_list({q(table)})")
-        }.intersection(remaining))
-        if not ready:
-            raise RuntimeError("Cyclic foreign keys require a reviewed restore plan")
-        ordered.extend(ready)
-        remaining.difference_update(ready)
-    for table in ordered:
+    for table in table_names:
         info = source.execute(f"PRAGMA table_info({q(table)})").fetchall()
         primary = [r["name"] for r in sorted(info, key=lambda r: r["pk"]) if r["pk"]]
         columns = [r["name"] for r in info]
@@ -263,7 +260,7 @@ def target_snapshot(source: sqlite3.Connection, target: Any) -> dict[str, Any]:
         if not primary:
             raise RuntimeError("Snapshot verification requires an explicit primary key")
         last: list[Any] | None = None
-        limit = 3 if table in ("diaries", "notes") else 100
+        limit = 3 if table in BODY_TABLES else 100
         order = ", ".join(q(key) for key in primary)
         while True:
             where = f"WHERE ({order}) > ({', '.join('?' for _ in primary)})" if last is not None else ""
@@ -276,11 +273,9 @@ def target_snapshot(source: sqlite3.Connection, target: Any) -> dict[str, Any]:
 
 
 def server_revision(target: Any) -> str:
-    names = {row["name"] for row in target.query("SELECT name FROM sqlite_schema WHERE type='table'")}
-    summary_revision = " || ':' || (SELECT COALESCE(MAX(rowid), 0) FROM summary_mutation_receipts)" if "summary_mutation_receipts" in names else ""
-    note_revision = " || ':' || (SELECT COALESCE(MAX(rowid), 0) FROM note_mutation_receipts)" if "note_mutation_receipts" in names else ""
-    rows = target.query("SELECT value || ':' || (SELECT COALESCE(MAX(rowid), 0) "
-                        "FROM mutation_receipts)" + summary_revision + note_revision + " AS revision FROM app_meta WHERE key='database_epoch'")
+    rows = target.query("SELECT value || ':' || (SELECT COALESCE(MAX(rowid), 0) FROM mutation_receipts) "
+                        "|| ':' || (SELECT COALESCE(MAX(rowid), 0) FROM note_mutation_receipts) "
+                        "AS revision FROM app_meta WHERE key='database_epoch'")
     if not rows:
         raise RuntimeError("Database epoch missing; cannot verify export stability")
     return str(rows[0]["revision"])
@@ -302,7 +297,7 @@ def verify_foreign_keys(target: Any) -> None:
 
 def body_proof(connection: sqlite3.Connection) -> list[dict[str, Any]]:
     return [{"kind": table, "id": identity, "bytes": len(body.encode("utf-8")), "sha256": sha(body.encode("utf-8"))}
-            for table in ("diaries", "notes") if table in tables(connection)
+            for table in BODY_TABLES
             for identity, body in connection.execute(f"SELECT id, body FROM {q(table)} ORDER BY id")]
 
 
@@ -327,17 +322,22 @@ def self_test(output: Path) -> None:
         sql = Path(directory) / "backup.sql"
         dump_sql(original, sql)
         restored = load_sql(sql)
-        if snapshot(original) != snapshot(restored):
+        expected = snapshot(original)
+        if expected != snapshot(restored):
             raise RuntimeError("SQL export/import table digest mismatch")
         mirror = LocalD1()
         transfer(restored, mirror)
-        if snapshot(original) != target_snapshot(original, mirror):
+        if expected != target_snapshot(original, mirror):
             raise RuntimeError("Chunked parameterized restore table digest mismatch")
         indexes = verify_indexes(restored, mirror)
         verify_foreign_keys(mirror)
         previous_epoch = mirror.query("SELECT value FROM app_meta WHERE key='database_epoch'")[0]["value"]
+        # Fixture receipt rowids are consecutive from 1.
+        receipts = f"{expected['mutation_receipts']['rows']}:{expected['note_mutation_receipts']['rows']}"
+        if server_revision(mirror) != f"{previous_epoch}:{receipts}":
+            raise RuntimeError("Expected the fixture epoch and both receipt revisions")
         epoch = rotate_epoch(mirror)
-        if epoch == previous_epoch:
+        if epoch == previous_epoch or server_revision(mirror) != f"{epoch}:{receipts}":
             raise RuntimeError("Epoch did not change")
         try:
             transfer(restored, mirror)
@@ -346,10 +346,21 @@ def self_test(output: Path) -> None:
                 raise
         else:
             raise RuntimeError("Nonempty target was not refused")
+        restored.execute("CREATE TABLE obsolete (id INTEGER PRIMARY KEY)")
+        empty = LocalD1()
+        try:
+            transfer(restored, empty)
+        except RuntimeError as error:
+            if "Unexpected application tables" not in str(error):
+                raise
+        else:
+            raise RuntimeError("Unexpected application table was not refused")
+        if empty.query("SELECT name FROM sqlite_schema"):
+            raise RuntimeError("Incompatible backup changed the target")
         report = {"checkedAt": now(), "kind": "local-sqlite-only", "passed": True,
                   "sqlExportImportMatched": True, "chunkedParameterizedTransferMatched": True,
-                  "epochRotated": True, "nonemptyTargetRefused": True, "maxSqlBytes": mirror.max_sql_bytes,
-                  "metadataTablesMatched": ["app_meta", "mutation_receipts", "note_mutation_receipts", "mcp_daily_usage"],
+                  "epochRotated": True, "nonemptyTargetRefused": True, "unexpectedTablesRefused": True, "maxSqlBytes": mirror.max_sql_bytes,
+                  "metadataTablesMatched": METADATA_TABLES,
                   "tablesMatched": tables(original), "foreignKeysChecked": True, "indexesRestored": indexes,
                   "maxBoundStringBytes": mirror.max_parameter_bytes,
                   "sqlBackupBytes": sql.stat().st_size, "bodies": body_proof(original),
@@ -426,7 +437,7 @@ def remote_proof(output: Path) -> None:
             rotate_epoch(target)
             report.update({"passed": True, "sqlExportImportMatched": True,
                            "chunkedParameterizedTransferMatched": True, "epochRotated": True,
-                           "metadataTablesMatched": ["app_meta", "mutation_receipts", "note_mutation_receipts", "mcp_daily_usage"],
+                           "metadataTablesMatched": METADATA_TABLES,
                            "tablesMatched": tables(exported), "foreignKeysChecked": True, "indexesRestored": indexes,
                            "bodies": body_proof(exported), "sqlBackupBytes": sql.stat().st_size})
     except Exception as error:
@@ -479,7 +490,7 @@ def restore_empty(args: Any) -> None:
     write_report(args.report, {"checkedAt": now(), "kind": "real-empty-cloudflare-d1-restore",
         "passed": True, "databaseId": identity, "databaseName": args.expected_name,
         "allTableDigestsMatchedBeforeEpochRotation": True, "epochRotated": True,
-        "metadataTablesMatched": [name for name in ("app_meta", "mutation_receipts", "note_mutation_receipts", "summary_mutation_receipts", "mcp_daily_usage") if name in tables(source)],
+        "metadataTablesMatched": METADATA_TABLES,
         "tablesMatched": tables(source), "foreignKeysChecked": True, "indexesRestored": indexes,
         "sqlSha256": sha(args.sql.read_bytes()), "bodies": body_proof(source),
         "applicationBindingChanged": False})

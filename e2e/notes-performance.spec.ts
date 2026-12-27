@@ -129,7 +129,6 @@ async function start(page: Page, network: NotesNetwork, notes: Note[]) {
     problem: null,
     unsyncedSince: null,
     updatedAt: note.updatedAt,
-    lastSyncedAt: note.updatedAt,
   }));
   await page.evaluate(async (records) => {
     const database = await new Promise<IDBDatabase>((resolve, reject) => {

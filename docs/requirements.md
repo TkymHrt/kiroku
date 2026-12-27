@@ -65,7 +65,7 @@ Void + Preact 11 + TypeScript、Workers/D1、Drizzle、Access、CodeMirror 6、u
 
 MCPの3ツールはすべて `readOnlyHint=true` とし、要約の取得・保存には対応しない。分割取得では日記のID・日付・version・epochと取得位置を署名付きカーソルで照合する。
 
-日記・メモのreceiptは本文を含めず無期限保持する。JSON形式版4は `diaries` に日記、`notes` にメモを出力し、旧要約は含めない。旧要約・履歴・要約専用receiptは移行前にSQLで退避する。
+日記・メモのreceiptは本文を含めず無期限保持する。JSON形式版4は `diaries` に日記、`notes` にメモを出力し、旧要約は含めない。旧要約・履歴・要約専用receiptは[移行前の暗号化バックアップ](operations.md#移行前の保管データ)で保管する。
 
 ## 運用
 

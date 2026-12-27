@@ -3,7 +3,7 @@ import { syntaxTree } from "@codemirror/language";
 import { ChangeSet, Text, type StateCommand } from "@codemirror/state";
 
 export type FormatAction = "heading" | "bullet" | "number" | "check" | "bold" | "italic";
-export interface FormatEdit {
+interface FormatEdit {
   from: number;
   to: number;
   insert: string;

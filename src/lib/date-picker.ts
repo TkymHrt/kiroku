@@ -28,7 +28,7 @@ export function monthLength(year: number, month: number): number {
   return date.getUTCDate();
 }
 
-export function shiftCalendarDay(value: string, amount: number): string {
+function shiftCalendarDay(value: string, amount: number): string {
   const date = calendarDate(value);
   date.setUTCDate(date.getUTCDate() + amount);
   return boundedDate(date);
